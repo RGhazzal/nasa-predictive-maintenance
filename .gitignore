@@ -7,3 +7,13 @@ __pycache__/
 data/raw/
 artifacts/
 mlruns/
+
+# Python build artifacts
+*.egg-info/
+build/
+dist/
+
+# Testing and linting caches
+.pytest_cache/
+.ruff_cache/
+__pycache__/
