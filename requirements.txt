@@ -1,0 +1,4 @@
+# Purpose: Manage NASA Predictive Maintenance dependencies.
+# Functionality: Install project dependencies defined in pyproject.toml.
+
+-e .

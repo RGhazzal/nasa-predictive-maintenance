@@ -1,0 +1,20 @@
+dataset:
+  name: nasa_cmapss
+  version: "2008"
+  repository_url: "https://www.nasa.gov/intelligent-systems-division/discovery-and-systems-health/pcoe/pcoe-data-set-repository/"
+  source_url: "https://phm-datasets.s3.amazonaws.com/NASA/6.+Turbofan+Engine+Degradation+Simulation+Data+Set.zip"
+  archive_name: "nasa_cmapss_original.zip"
+  subsets:
+    - FD001
+    - FD002
+    - FD003
+    - FD004
+
+local:
+  archive_dir: "data/raw/nasa/cmapss/archive"
+  extracted_dir: "data/raw/nasa/cmapss/extracted"
+
+aws:
+  region: "us-east-1"
+  bucket: ""
+  prefix: "raw/nasa/cmapss"
