@@ -1,16 +1,16 @@
-# Environment details
+
+# Purpose: Exclude local configuration, generated files, and temporary artifacts.
+# Functionality: Protect environment settings and keep generated data,
+# build outputs, caches, and temporary files out of version control.
+
+# Environment configuration
 .env
 .env.*
-.venv/
-__pycache__/
-*.pyc
-.DS_Store
-.ipynb_checkpoints/
-data/raw/
-artifacts/
-mlruns/
+!.env.example
 
 # Python build artifacts
+__pycache__/
+*.py[cod]
 *.egg-info/
 build/
 dist/
@@ -18,4 +18,17 @@ dist/
 # Testing and linting caches
 .pytest_cache/
 .ruff_cache/
-__pycache__/
+.coverage
+htmlcov/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Local data and generated artifacts
+data/raw/
+artifacts/
+mlruns/
+
+# Operating system and temporary files
+.DS_Store
+~$*

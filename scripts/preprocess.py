@@ -1,84 +1,31 @@
-
-"""
-Purpose: Provision the NASA Predictive Maintenance S3 bucket.
-Functionality: Creates a missing bucket, verifies access,
-               and blocks public access on new buckets.
+"""Purpose: Execute NASA C-MAPSS Bronze processing on Spark.
+Functionality: Read raw S3 text files, enforce schemas, and publish Bronze Parquet files.
 """
 
-import os
-from pathlib import Path
+from __future__ import annotations
 
-import boto3
-from botocore.exceptions import ClientError
-from dotenv import load_dotenv
+import argparse
+import json
 
-
-def ensure_bucket(bucket: str, region: str) -> bool:
-    """
-    Purpose: Ensure the configured S3 bucket exists.
-    Functionality: Reuses an accessible bucket or creates
-                   and secures it when missing.
-    """
-    s3 = boto3.client("s3", region_name=region)
-
-    try:
-        s3.head_bucket(Bucket=bucket)
-    except ClientError as error:
-        code = error.response["Error"]["Code"]
-        status = error.response["ResponseMetadata"]["HTTPStatusCode"]
-
-        if status != 404 and code not in ("404", "NoSuchBucket"):
-            raise RuntimeError(
-                f"Cannot verify bucket {bucket}: {code}"
-            ) from error
-
-        print(f"Creating S3 bucket: {bucket}")
-
-        if region == "us-east-1":
-            s3.create_bucket(Bucket=bucket)
-        else:
-            s3.create_bucket(
-                Bucket=bucket,
-                CreateBucketConfiguration={
-                    "LocationConstraint": region
-                },
-            )
-
-        s3.get_waiter("bucket_exists").wait(Bucket=bucket)
-
-        s3.put_public_access_block(
-            Bucket=bucket,
-            PublicAccessBlockConfiguration={
-                "BlockPublicAcls": True,
-                "IgnorePublicAcls": True,
-                "BlockPublicPolicy": True,
-                "RestrictPublicBuckets": True,
-            },
-        )
-
-        print(f"Created and secured: {bucket}")
-        return True
-
-    print(f"Bucket already exists: {bucket}")
-    return False
+from nasa_pm.data.preprocessing import write_bronze
 
 
 def main() -> None:
-    """
-    Purpose: Execute S3 bucket provisioning.
-    Functionality: Loads environment settings and ensures
-                   the NASA bucket is available.
-    """
-    root = Path(__file__).resolve().parents[3]
-    load_dotenv(root / ".env")
+    """Purpose: Run the Bronze job. Functionality: Parse CLI arguments and control Spark lifecycle."""
+    parser = argparse.ArgumentParser(description="Process NASA C-MAPSS raw data to Bronze Parquet")
+    parser.add_argument("--bucket", required=True, help="S3 bucket containing the NASA data")
+    parser.add_argument("--input-prefix", default="raw/nasa/cmapss/extracted")
+    parser.add_argument("--output-prefix", default="bronze/nasa/cmapss")
+    args = parser.parse_args()
 
-    bucket = os.getenv("NASA_S3_BUCKET")
-    region = os.getenv("AWS_REGION", "us-east-1")
+    from pyspark.sql import SparkSession
 
-    if not bucket:
-        raise ValueError("NASA_S3_BUCKET is missing from .env")
-
-    ensure_bucket(bucket, region)
+    spark = SparkSession.builder.appName("nasa-cmapss-bronze").getOrCreate()
+    try:
+        for result in write_bronze(spark, args.bucket, args.input_prefix, args.output_prefix):
+            print("BRONZE_RESULT " + json.dumps(result, sort_keys=True))
+    finally:
+        spark.stop()
 
 
 if __name__ == "__main__":
