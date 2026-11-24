@@ -227,25 +227,59 @@ Responsibilities:
 
 **Approximate execution duration:** 2 minutes 6 seconds.
 
-### 4.4 Bronze Storage Inventory
 
-| Metric | Observed value |
-|---|---:|
-| Logical datasets | 12 |
-| Parquet part files | 19 |
-| `_SUCCESS` markers | 12 |
-| Total S3 objects | 31 |
-| Total object size | 10,170,346 bytes |
+### Milestone 4.4 — FD001 ML Input Validation
 
-**Output prefix:**
+**Date:** 2026-11-24
+**Status:** COMPLETE — REMOTE VALIDATION PASSED
 
-```text
-s3://${NASA_S3_BUCKET}/bronze/nasa/cmapss/
-```
+**Environment:** AWS EMR / Apache Spark 4.1.1
 
-**Engineering outcome:** Distributed Raw-to-Bronze transformation completed and produced the expected logical datasets.
+**Successful EMR Steps:**
+- `s-0756119FWI25KVNFM8A`
+- `s-0478637WYEPOXVJ4A09`
 
----
+**Validation Results:**
+- Quality checks: 9/9 passed
+- Failed checks: 0
+- Training records: 20,631
+- Test records: 13,096
+- Training engines: 100
+- Test engines: 100
+- Candidate ML features: 24
+- Invalid feature rows: 0
+- Invalid training RUL rows: 0
+- Zero-RUL training endpoints: 100
+- Official labeled test endpoints: 100
+- Engine partition overlap: 0
+
+**Engine-Level Partition:**
+- Training: 84 engines
+- Validation: 16 engines
+- Hash seed: 42
+- Requested validation fraction: 0.20
+
+**Quality Reports:**
+- `reports/quality/ml-inputs/20261124T094123Z-1c350832/`
+- `reports/quality/ml-inputs/20261124T094259Z-79222a1b/`
+
+**Conclusion:**
+FD001 passed all implemented ML input validation
+contracts on AWS EMR. Training RUL generation,
+feature integrity, engine-level partitioning, and
+official test-label alignment checks completed
+successfully.
+
+The results establish readiness for baseline
+model development under the implemented contracts.
+They do not yet establish predictive model quality
+or fully independent verification of label ordering.
+
+**Next Milestone:**
+Implement Spark MLlib Linear Regression and Random
+Forest baselines, evaluate with MAE/RMSE/R²,
+and persist reproducible modeling artifacts.
+
 
 ## 5. Bronze Data Quality Validation
 

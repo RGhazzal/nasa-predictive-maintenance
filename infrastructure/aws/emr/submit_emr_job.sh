@@ -73,8 +73,9 @@ Usage:
   infrastructure/aws/emr/submit_emr_job.sh --job JOB [OPTIONS]
 
 Jobs:
-  bronze             Execute Raw-to-Bronze transformation
-  validate-bronze    Validate existing Bronze datasets
+  bronze              Execute Raw-to-Bronze transformation
+  validate-bronze     Validate existing Bronze datasets
+  validate-ml-inputs  Validate FD001 ML features, RUL labels, and splits
 
 Options:
   --job JOB          Required Spark application
@@ -100,12 +101,14 @@ Does not delete existing S3 datasets.
 EOF
 }
 
+
 # ---------------------------------------------------------
 # 3. Command-line arguments
 # ---------------------------------------------------------
 
 # Purpose: Resolve the execution target.
-# Functionality: Select the job explicitly and use the configured cluster.
+# Functionality: Parse job options before selecting the EMR application.
+
 CLUSTER_ID="${EMR_CLUSTER_ID:-}"
 JOB_KIND=""
 WAIT_FOR_COMPLETION=false
@@ -136,6 +139,9 @@ while (($#)); do
     esac
 done
 
+# Purpose: Select the requested Spark application.
+# Functionality: Map a supported job name to its entry point and EMR step.
+
 case "$JOB_KIND" in
     bronze)
         JOB_SCRIPT="preprocess.py"
@@ -145,11 +151,16 @@ case "$JOB_KIND" in
         JOB_SCRIPT="validate_bronze.py"
         STEP_NAME="NASA-CMAPSS-Bronze-Validation"
         ;;
+    validate-ml-inputs)
+        JOB_SCRIPT="validate_ml_inputs.py"
+        STEP_NAME="NASA-CMAPSS-ML-Input-Validation"
+        ;;
     *)
         usage
-        fail 'Specify --job bronze or --job validate-bronze'
+        fail "Unsupported job: $JOB_KIND"
         ;;
 esac
+
 
 [[ -n "$CLUSTER_ID" ]] \
     || fail 'Set EMR_CLUSTER_ID in .env or provide --cluster-id'
