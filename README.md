@@ -75,62 +75,6 @@ The platform follows a layered data processing architecture.
 <img width="1439" height="972" alt="Screenshot 2026-11-24 at 6 30 55 PM" src="https://github.com/user-attachments/assets/d258c91e-f359-4bfc-a0a4-237bbb595e14" />
 
 
-```text
-                    NASA C-MAPSS
-                  Official Dataset
-                         |
-                         v
-                 Data Acquisition
-                   Python / CLI
-                         |
-                         v
-                    Amazon S3
-                     Raw Layer
-                         |
-                         v
-                    AWS EMR
-                 Apache Spark 4.1.1
-                         |
-                         v
-                    Bronze Layer
-                  Parquet / Snappy
-                         |
-                         v
-                 Bronze Quality Gate
-                         |
-                         v
-                   Quality Reports
-                      Amazon S3
-                         |
-                         v
-                  ML Input Validation
-                    FD001 Verified
-                         |
-                         v
-                  Feature Engineering
-                   RUL / 24 Features
-                         |
-              +----------+----------+
-              |                     |
-              v                     v
-         Spark MLlib          Deep Learning
-       Linear Regression      Temporal Models
-       Random Forest
-              |                     |
-              +----------+----------+
-                         |
-                         v
-                  Model Evaluation
-                   MAE / RMSE / R²
-                         |
-                         v
-                 Experiment Tracking
-                   Model Artifacts
-                         |
-                         v
-                 Inference / Monitoring
-```
-
 **Implementation status:** Raw ingestion, Bronze processing, Bronze quality validation, and FD001 ML input validation have been executed and verified on AWS EMR.
 
 Model configuration and evaluation utilities have passed local tests. Distributed model fitting, persistent Silver/Gold datasets, experiment tracking, and model serving remain to be implemented.
