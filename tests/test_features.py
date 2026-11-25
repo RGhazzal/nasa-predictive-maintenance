@@ -1,4 +1,3 @@
-
 """Purpose: Test NASA RUL feature-engineering contracts.
 Functionality: Validate target calculations, feature selection, and
 Spark-based engine-level partitioning where PySpark is available.
@@ -53,7 +52,6 @@ def test_feature_contract():
     assert "max_cycle" not in FEATURE_COLUMNS
 
 
-
 def test_engine_split_parameters():
     """Purpose: Validate engine splitting configuration.
     Functionality: Reject invalid settings without requiring PySpark.
@@ -89,7 +87,6 @@ def test_engine_split_parameters():
         )
 
 
-
 def test_spark_rul_and_engine_split():
     """Purpose: Test feature engineering with Spark.
     Functionality: Verify training RUL and disjoint engine partitions.
@@ -101,19 +98,10 @@ def test_spark_rul_and_engine_split():
 
     from pyspark.sql import SparkSession
 
-    spark = (
-        SparkSession.builder
-        .master("local[1]")
-        .appName("nasa-feature-tests")
-        .getOrCreate()
-    )
+    spark = SparkSession.builder.master("local[1]").appName("nasa-feature-tests").getOrCreate()
 
     try:
-        rows = [
-            (engine, cycle)
-            for engine in range(1, 101)
-            for cycle in range(1, 6)
-        ]
+        rows = [(engine, cycle) for engine in range(1, 101) for cycle in range(1, 6)]
 
         frame = spark.createDataFrame(
             rows,
@@ -122,13 +110,7 @@ def test_spark_rul_and_engine_split():
 
         labeled = add_training_rul(frame)
 
-        example = (
-            labeled.filter(
-                (labeled.engine_id == 1)
-                & (labeled.cycle == 3)
-            )
-            .first()
-        )
+        example = labeled.filter((labeled.engine_id == 1) & (labeled.cycle == 3)).first()
 
         assert example.rul == 2.0
         assert "max_cycle" not in labeled.columns
@@ -139,15 +121,9 @@ def test_spark_rul_and_engine_split():
             seed=42,
         )
 
-        train_ids = {
-            row.engine_id
-            for row in training.select("engine_id").distinct().collect()
-        }
+        train_ids = {row.engine_id for row in training.select("engine_id").distinct().collect()}
 
-        valid_ids = {
-            row.engine_id
-            for row in validation.select("engine_id").distinct().collect()
-        }
+        valid_ids = {row.engine_id for row in validation.select("engine_id").distinct().collect()}
 
         assert train_ids
         assert valid_ids
@@ -158,8 +134,6 @@ def test_spark_rul_and_engine_split():
 
     finally:
         spark.stop()
-
-
 
 
 def test_missing_engine_id():

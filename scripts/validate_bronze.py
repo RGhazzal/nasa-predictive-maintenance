@@ -24,8 +24,13 @@ def main() -> None:
     spark = SparkSession.builder.appName("nasa-cmapss-bronze-validation").getOrCreate()
     try:
         status("INFO", "Spark session started")
-        run_bronze_validation(spark, args.bucket, raw_prefix=args.raw_prefix,
-                              bronze_prefix=args.bronze_prefix, report_prefix=args.report_prefix)
+        run_bronze_validation(
+            spark,
+            args.bucket,
+            raw_prefix=args.raw_prefix,
+            bronze_prefix=args.bronze_prefix,
+            report_prefix=args.report_prefix,
+        )
     finally:
         spark.stop()
 

@@ -69,5 +69,7 @@ def write_bronze(spark, bucket: str, input_prefix: str, output_prefix: str) -> l
                 raise ValueError(f"Empty NASA source file: {source}")
             # errorifexists protects previous Bronze outputs from accidental replacement.
             frame.write.mode("errorifexists").parquet(destination)
-            summary.append({"subset": subset, "split": split, "rows": row_count, "path": destination})
+            summary.append(
+                {"subset": subset, "split": split, "rows": row_count, "path": destination}
+            )
     return summary

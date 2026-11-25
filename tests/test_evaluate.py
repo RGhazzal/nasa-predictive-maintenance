@@ -1,4 +1,3 @@
-
 """Purpose: Test regression evaluation contracts.
 
 Functionality:

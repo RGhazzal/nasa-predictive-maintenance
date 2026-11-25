@@ -1,4 +1,3 @@
-
 """Purpose: Prepare NASA C-MAPSS telemetry for RUL prediction.
 Functionality: Define model features, derive training RUL labels, and
 split training engines deterministically without trajectory leakage.
@@ -78,15 +77,12 @@ def add_training_rul(frame):
         )
         .withColumn(
             TARGET_COLUMN,
-            (
-                F.col("max_cycle") - F.col("cycle")
-            ).cast("double"),
+            (F.col("max_cycle") - F.col("cycle")).cast("double"),
         )
         .drop("max_cycle")
     )
 
     return labeled
-
 
 
 def split_training_engines(
@@ -107,15 +103,11 @@ def split_training_engines(
     # 1. Validate configuration locally
     # -----------------------------------------------------
 
-    if not isinstance(validation_fraction, (int, float)) or isinstance(
-        validation_fraction, bool
-    ):
+    if not isinstance(validation_fraction, (int, float)) or isinstance(validation_fraction, bool):
         raise TypeError("validation_fraction must be numeric")
 
     if not 0.0 < validation_fraction < 1.0:
-        raise ValueError(
-            "validation_fraction must be between 0 and 1"
-        )
+        raise ValueError("validation_fraction must be between 0 and 1")
 
     if not isinstance(seed, int) or isinstance(seed, bool):
         raise TypeError("seed must be an integer")
@@ -155,18 +147,8 @@ def split_training_engines(
         bucket,
     )
 
-    training = (
-        assigned.filter(
-            F.col("_validation_bucket") >= threshold
-        )
-        .drop("_validation_bucket")
-    )
+    training = assigned.filter(F.col("_validation_bucket") >= threshold).drop("_validation_bucket")
 
-    validation = (
-        assigned.filter(
-            F.col("_validation_bucket") < threshold
-        )
-        .drop("_validation_bucket")
-    )
+    validation = assigned.filter(F.col("_validation_bucket") < threshold).drop("_validation_bucket")
 
     return training, validation

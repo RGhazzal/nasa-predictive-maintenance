@@ -24,7 +24,9 @@ def status(level: str, message: str, *, stream=None) -> None:
     if level not in _COLORS:
         raise ValueError(f"Unsupported status level: {level}")
     destination = stream if stream is not None else (sys.stderr if level == "ERROR" else sys.stdout)
-    use_color = bool(getattr(destination, "isatty", lambda: False)()) and "NO_COLOR" not in os.environ
+    use_color = (
+        bool(getattr(destination, "isatty", lambda: False)()) and "NO_COLOR" not in os.environ
+    )
     prefix = f"[{level}]"
     if use_color:
         prefix = f"{_COLORS[level]}{prefix}{_RESET}"
@@ -50,4 +52,7 @@ class Progress:
             raise ValueError("Progress cannot exceed total")
         self.completed += 1
         elapsed = time.monotonic() - self.started
-        status("INFO", f"[{self.completed}/{self.total}] {self.label}: {message} ({elapsed:.1f}s elapsed)")
+        status(
+            "INFO",
+            f"[{self.completed}/{self.total}] {self.label}: {message} ({elapsed:.1f}s elapsed)",
+        )

@@ -1,1054 +1,444 @@
-
 # NASA Predictive Maintenance Platform — System Architecture
 
-**Purpose:** Document the architecture, infrastructure, data flows, processing components, and engineering decisions supporting the NASA Predictive Maintenance Platform.
+**Purpose:** Document the infrastructure, executed dataflow, component ownership, interfaces, and design constraints of the NASA C-MAPSS predictive maintenance project.
 
-**Functionality:** Provide a technical reference for the distributed data engineering, machine learning, and MLOps workflows developed for CSC 555 and CSC 483.
+**Functionality:** Reference implementation of distributed ingestion, validation, Spark MLlib modeling, artifact storage, notebook analytics, and reproducible evaluation configuration.
 
-**Last updated:** 2026-11-24
-
-**Primary dataset:** NASA PCoE C-MAPSS Turbofan Engine Degradation Simulation
-
-**Cloud platform:** Amazon Web Services (AWS)
-
-**Distributed processing:** Amazon EMR, Apache Spark 4.1.1
-
-**Architecture pattern:** Raw → Bronze → Silver → Gold → Machine Learning
-
-**Current status:** Raw ingestion, Bronze transformation, and Bronze quality validation completed. Silver, Gold, and Spark MLlib modeling are planned.
+**Last updated:** 2026-11-24  
+**Source:** NASA PCoE C-MAPSS, FD001–FD004  
+**Platform:** AWS `us-east-1`, Amazon EMR `emr-spark-8.1.0`, Apache Spark 4.1.1  
+**Architecture status:** Raw/Bronze, quality gates, FD001 Spark MLlib training and official evaluation **executed**. Shared S3 loader **live verified**. Hydra evaluation configuration **locally verified**. Persisted Silver/Gold and deployed serving/monitoring **planned**.
 
 ---
 
 ## 1. Architecture Overview
 
-The NASA Predictive Maintenance Platform is designed to process simulated turbofan engine telemetry and develop machine learning models for Remaining Useful Life (RUL) estimation.
-
-The platform separates data ingestion, distributed processing, validation, feature engineering, modeling, and evaluation into independent components.
-
-The architecture supports two academic objectives:
-
-- **CSC 555 — Data Mining:** Distributed data processing and machine learning using Apache Spark and AWS EMR.
-- **CSC 483 — Applied Deep Learning:** Temporal neural-network modeling using shared, validated engine telemetry.
-
-The longer-term objective is to demonstrate production-oriented data engineering and machine learning systems development.
+The platform estimates remaining useful life (RUL) in simulated turbofan engines. It separates local development and analysis from distributed Spark processing, uses S3 for durable data and run artifacts, and keeps validation-based model selection distinct from final test evaluation.
 
 ### 1.1 System Architecture
 
-```text
-                    NASA PCoE C-MAPSS
-                    Official Source
-                           |
-                           v
-                 DATA ACQUISITION
-                 Python ingestion
-                 Archive validation
-                 Provenance manifest
-                           |
-                           v
-                 AMAZON S3 — RAW
-                 Original archives
-                 Train/Test/RUL files
-                 Source metadata
-                           |
-                           v
-                  AWS EMR CLUSTER
-                  Apache Spark 4.1.1
-                           |
-                           v
-                 BRONZE PROCESSING
-                 Raw text parsing
-                 Schema enforcement
-                 Parquet conversion
-                           |
-                           v
-                 AMAZON S3 — BRONZE
-                 FD001 through FD004
-                 Train / Test / RUL
-                           |
-                           v
-                 BRONZE QUALITY GATE
-                 Schema validation
-                 Row reconciliation
-                 Numeric integrity
-                 Duplicate detection
-                 RUL cardinality
-                           |
-                           v
-                 QUALITY REPORT — S3
-                 PASS / FAIL
-                 Dataset-level results
-                           |
-                     [VALIDATED]
-                           |
-                           v
-                 SILVER PROCESSING
-                     (PLANNED)
-                 Engine trajectories
-                 Cycle consistency
-                 Dataset metadata
-                           |
-                           v
-                 GOLD PROCESSING
-                     (PLANNED)
-                 RUL target generation
-                 Feature engineering
-                 ML-ready datasets
-                           |
-              +------------+------------+
-              |                         |
-              v                         v
-       CSC 555 — SPARK MLLIB     CSC 483 — DEEP LEARNING
-             (PLANNED)                (PLANNED)
-              |                         |
-              v                         v
-       Regression models          Temporal models
-       Model evaluation           Sequence modeling
-              |                         |
-              +------------+------------+
-                           |
-                           v
-                    MLOPS LIFECYCLE
-                       (PLANNED)
-                    Experiment tracking
-                    Artifact versioning
-                    Model evaluation
-                    Deployment
-                    Monitoring
+**Implemented pipeline:**
+
+```mermaid
+flowchart TD
+    A[NASA PCoE C-MAPSS<br/>original archives and 12 text files] --> B[Python download + ingestion<br/>manifest and conflict checks]
+    B --> C[(Amazon S3<br/>Raw / Provenance)]
+    C --> D[Amazon EMR + Apache Spark 4.1.1<br/>parse, cast, convert to Parquet]
+    D --> E[(S3 Bronze Parquet<br/>FD001–FD004 train/test/RUL)]
+    E --> F[Bronze quality validation<br/>12/12 datasets pass]
+    F --> G[FD001 ML input validation<br/>9/9 gates pass]
+    G --> H[Training-only RUL labels<br/>Engine-level train/validation split]
+    H --> I[Spark MLlib pipelines<br/>Linear Regression + Random Forest]
+    I --> J[Validation RMSE selection<br/>Linear Regression chosen]
+    J --> K[Official FD001 held-out evaluation<br/>100 engine endpoints]
+    K --> L[(S3 versioned experiment artifacts<br/>models / predictions / metrics)]
+    E -. read-only .-> M[Shared Boto3/PyArrow loader]
+    L -. read-only .-> M
+    M --> N[Local Jupyter + pandas<br/>EDA / diagnostic plots / reports]
+    P[.env / IAM credential chain] -. AWS settings/auth .-> M
+    Q[Hydra evaluation.yaml<br/>explicit run selection] -. experiment config .-> N
 ```
 
-**Implementation boundary:** Raw acquisition, Bronze processing, Bronze storage, and Bronze quality validation have been executed. Downstream stages remain proposed until their implementations and verification evidence are recorded.
+**Editable architecture artifact:** `docs/project/architecture/nasa_pdm_architecture.drawio` (recommended location). Keep PNG/SVG exports in `reports/figures/`; these are separate supplied artifacts and are not assumed committed.
 
----
+**Boundary:** MLlib is implemented; `Silver`, `Gold`, neural serving, MLflow, inference APIs and monitoring are not currently deployed within this pipeline.
 
 ## 2. Technology Stack
 
-| Component | Technology | Responsibility | Status |
-|---|---|---|---|
-| Development | Python 3.13, Conda | Local development and testing | Implemented |
-| Source control | Git, GitHub | Version control | Implemented |
-| Infrastructure interface | AWS CLI | AWS resource and job operations | Implemented |
-| Object storage | Amazon S3 | Data and artifact storage | Implemented |
-| Cluster computing | Amazon EMR | Distributed execution | Implemented |
-| Processing engine | Apache Spark 4.1.1 | Distributed data transformations | Implemented |
-| Processing API | PySpark | Python-based Spark applications | Implemented |
-| Columnar storage | Apache Parquet | Bronze datasets | Implemented |
-| Data quality | Custom PySpark validation | Dataset validation and reconciliation | Implemented |
-| Testing | pytest | Automated local tests | Implemented |
-| Static analysis | Ruff | Python linting | Implemented |
-| ML training | Spark MLlib | Distributed regression modeling | Planned |
-| Deep learning | TensorFlow/Keras | Neural-network experiments | Planned for this pipeline |
-| Experiment tracking | MLflow | Run and model tracking | Planned |
-| CI/CD | GitHub Actions | Automated development quality gates | Planned |
-| Model serving | To be determined | Inference deployment | Planned |
-
----
+| Layer | Technology | Status / use |
+|---|---|---|
+| Development | macOS, Conda `data-science`, Python 3.13.13 | Implemented |
+| Quality | pytest, Ruff | Verified; latest 99 passed / 4 skipped |
+| Object storage | Amazon S3 | Raw, Bronze, quality reports, run artifacts |
+| Distributed execution | Amazon EMR, Spark 4.1.1, PySpark | Executed |
+| Columnar data | Snappy Parquet | Bronze; official predictions also stored as Parquet |
+| Machine learning | Spark MLlib | Linear Regression and Random Forest fitted remotely |
+| Local analytics | Jupyter, pandas, PyArrow, matplotlib | Notebooks 01/02 executed; Notebook 06 full rerun unconfirmed |
+| S3 client | Boto3 and `src/nasa_pm/data/s3_artifacts.py` | Live read path verified twice |
+| Configuration | `.env`, Hydra 1.3.8, OmegaConf 2.3.1 | AWS settings `.env`; pinned evaluation YAML Hydra |
+| Security | AWS IAM/credential-provider chain | Actual integration authenticated; least privilege not audited |
+| Versioning | Git | Used; latest push not confirmed |
+| Future | MLflow, persisted Silver/Gold, TensorFlow/Keras model in this pipeline, serving, monitoring | Planned, not established |
 
 ## 3. Development and Execution Architecture
 
 ### 3.1 Local Development Environment
 
-Development is performed on macOS in the Conda `data-science` environment.
-
-The local environment supports:
-
-- Python package development.
-- Unit testing.
-- Static code analysis.
-- Git version control.
-- AWS CLI operations.
-- Application packaging.
-- Remote EMR job submission.
-- Retrieval and inspection of S3 artifacts.
-
-Apache Spark and PySpark are not required in the local environment for the current execution strategy.
-
-Pure Python tests execute locally.
-
-Spark-dependent integration tests execute on AWS EMR.
+`data-science` runs tests, quality checks, S3 connection diagnostics and Jupyter analysis. Python 3.13.13, Hydra 1.3.8, OmegaConf 2.3.1, pandas 3.0.3 and PyArrow 23.0.1 were previously observed. Local PySpark is not required for the recorded EMR execution strategy; four PySpark-dependent tests are skipped locally.
 
 ### 3.2 Distributed Execution Environment
 
-**AWS Region:** `us-east-1`
+AWS region `us-east-1`, EMR `emr-spark-8.1.0`, Spark 4.1.1. Training cluster `j-0187056OP5X8OTX946F` used one `m4.xlarge` primary plus two `m4.large` core nodes. Spark applications are submitted using EMR Steps and S3-uploaded Python packages.
 
-**Amazon EMR release:** `emr-spark-8.1.0`
-
-**Apache Spark:** `4.1.1`
-
-**Installed applications observed:**
-
-- Apache Spark.
-- Apache Livy.
-- Jupyter Enterprise Gateway.
-
-The cluster executes PySpark applications through the EMR Steps API.
+**Cost status:** At last recorded inspection the training cluster was `RUNNING` and auto-termination policy returned `null`. Verify termination independently; completed steps do not prove compute is stopped.
 
 ### 3.3 Execution Workflow
 
 ```text
-Local Python source
-        |
-        v
-Package nasa_pm source
-        |
-        v
-Upload application artifacts to S3
-        |
-        v
-Submit AWS EMR Step
-        |
-        v
-Execute spark-submit on EMR
-        |
-        v
-Read source data from S3
-        |
-        v
-Perform distributed processing
-        |
-        v
-Write outputs and reports to S3
-        |
-        v
-Retrieve execution status
+Local package + explicit CLI job selection
+  → upload application package to S3
+  → submit EMR Spark step
+  → read S3 Raw/Bronze
+  → transform / validate / fit model
+  → save quality reports or versioned model artifacts to S3
+  → inspect EMR completion and S3 metrics
+  → read analysis artifacts locally through shared storage module
 ```
 
-The implementation does not require an interactive SSH session or local Spark installation.
-
----
+This workflow does not require local Spark installation or SSH into EMR.
 
 ## 4. Repository Architecture
 
-The project follows a modular Cookiecutter-inspired Python package structure.
+Representative **implemented or observed** files:
 
 ```text
 nasa-predictive-maintenance/
-|
-|-- configs/
-|   |-- data.yaml
-|   |-- features.yaml
-|   |-- model.yaml
-|   `-- pipeline.yaml
-|
-|-- data/
-|   |-- raw/
-|   |-- interim/
-|   |-- processed/
-|   `-- external/
-|
-|-- docs/
-|   |-- csc483/
-|   |-- csc555/
-|   `-- project/
-|       |-- architecture.md
-|       |-- data_dictionary.md
-|       |-- nasa_pdm_work_log.md
-|       `-- project_scope.md
-|
-|-- infrastructure/
-|   `-- aws/
-|       |-- README.md
-|       |-- s3/
-|       |   `-- create_bucket.py
-|       `-- emr/
-|           |-- list_emr_clusters.sh
-|           `-- submit_emr_job.sh
-|
-|-- scripts/
-|   |-- download_data.py
-|   |-- upload_to_s3.py
-|   |-- ingest_data.sh
-|   |-- preprocess.py
-|   |-- validate_bronze.py
-|   |-- train.py
-|   `-- evaluate.py
-|
-|-- src/
-|   `-- nasa_pm/
-|       |-- ingestion/
-|       |   |-- download.py
-|       |   `-- s3.py
-|       |
-|       |-- data/
-|       |   |-- loader.py
-|       |   |-- preprocessing.py
-|       |   `-- validation.py
-|       |
-|       |-- features/
-|       |   `-- engineering.py
-|       |
-|       |-- models/
-|       |   |-- baseline.py
-|       |   |-- train.py
-|       |   |-- evaluate.py
-|       |   `-- predict.py
-|       |
-|       |-- pipelines/
-|       |   |-- preprocessing_pipeline.py
-|       |   |-- training_pipeline.py
-|       |   `-- inference_pipeline.py
-|       |
-|       `-- utils/
-|           |-- logging.py
-|           `-- paths.py
-|
-|-- tests/
-|
-|-- pyproject.toml
-|-- requirements.txt
-`-- .gitignore
+├── .env                         # untracked AWS-specific settings
+├── configs/
+│   ├── data.yaml
+│   ├── features.yaml
+│   ├── model.yaml
+│   ├── pipeline.yaml
+│   └── evaluation.yaml          # Hydra explicit run selection
+├── data/
+│   ├── raw/nasa/cmapss/
+│   └── interim/bronze/FD001/   # optional local mirror
+├── docs/
+│   ├── csc483/
+│   ├── csc555/final_report.md
+│   └── project/
+│       ├── architecture.md
+│       ├── data_dictionary.md
+│       ├── nasa_pdm_work_log.md
+│       └── architecture/       # editable diagrams: proposed repository location
+├── infrastructure/aws/
+│   ├── emr/submit_emr_job.sh
+│   ├── emr/inspect_emr_training.sh
+│   └── s3/
+├── notebooks/
+│   ├── 01_data_understanding.ipynb
+│   ├── 02_exploratory_analysis.ipynb
+│   └── 06_model_evaluation.ipynb
+├── scripts/
+│   ├── download_data.py
+│   ├── upload_to_s3.py
+│   ├── test_s3_connection.py
+│   ├── preprocess.py
+│   ├── validate_bronze.py
+│   ├── validate_ml_inputs.py
+│   └── train.py
+├── src/nasa_pm/
+│   ├── ingestion/
+│   ├── data/{preprocessing,validation,loader,s3_artifacts}.py
+│   ├── features/engineering.py
+│   ├── models/{baseline,train,evaluate}.py
+│   └── pipelines/
+├── reports/{figures,metrics,tables}/
+├── tests/
+└── pyproject.toml
 ```
 
-**Note:** Repository paths represent the intended project structure. The presence of a file does not imply that its functionality has been implemented.
-
----
+Repository inventory is representative and not proof of a clean Git working tree, remote push, or every planned file's implementation.
 
 ## 5. Data Storage Architecture
-
-Amazon S3 serves as the durable storage layer for source data, transformed datasets, quality reports, and application artifacts.
 
 ### 5.1 S3 Organization
 
 ```text
 s3://${NASA_S3_BUCKET}/
-|
-|-- raw/
-|   `-- nasa/
-|       `-- cmapss/
-|           |-- archive/
-|           `-- extracted/
-|
-|-- bronze/
-|   `-- nasa/
-|       `-- cmapss/
-|           |-- FD001/
-|           |   |-- train/
-|           |   |-- test/
-|           |   `-- rul/
-|           |-- FD002/
-|           |-- FD003/
-|           `-- FD004/
-|
-|-- jobs/
-|   |-- bronze/
-|   `-- validate-bronze/
-|
-`-- reports/
-    `-- quality/
-        `-- bronze/
+├── raw/nasa/cmapss/
+│   ├── archive/
+│   └── extracted/
+├── bronze/nasa/cmapss/
+│   ├── FD001/{train,test,rul}/
+│   ├── FD002/{train,test,rul}/
+│   ├── FD003/{train,test,rul}/
+│   └── FD004/{train,test,rul}/
+├── reports/quality/
+│   ├── bronze/
+│   └── ml-inputs/
+└── artifacts/models/csc555/FD001/<run-id>/
+    ├── models/linear_regression/
+    ├── models/random_forest/
+    ├── predictions/test/
+    └── reports/metrics/part-*.txt
 ```
-
-**Implemented prefixes:** Raw, Bronze, submitted job artifacts, and Bronze quality reports.
-
-Future Silver, Gold, and model artifact prefixes must be defined before implementation.
 
 ### 5.2 Storage Design Principles
 
-1. Preserve original source records.
-2. Separate source data from transformed datasets.
-3. Use Parquet for analytical processing.
-4. Maintain distinct dataset and split identities.
-5. Retain execution artifacts for traceability.
-6. Prevent unintended Bronze overwrites.
-7. Persist validation outcomes.
-8. Maintain consistent naming conventions.
+Raw source is preserved; Bronze is typed and columnar; datasets remain segregated by subset/split; quality evidence and run outputs are durable; versioned run folders identify experimental artifacts. A successful read of predictions does not establish a successful model reload.
 
 ### 5.3 Immutability and Reprocessing
 
-Raw data ingestion skips matching source objects and detects conflicting objects.
-
-Bronze transformation uses Spark's `errorifexists` writer mode.
-
-This prevents accidental replacement of previously generated Bronze outputs.
-
-A future reprocessing strategy should use versioned dataset outputs or a controlled replacement process.
-
----
+Raw upload skips unchanged objects and detects conflicts. Bronze writes use `errorifexists`, so reprocessing occupied prefixes requires a deliberate versioned plan. Experiment runs are stored under unique IDs; the evaluation config selects an *existing* pinned run rather than generating a new ID.
 
 ## 6. Data Ingestion Architecture
 
 ### 6.1 Components
 
-| File | Responsibility |
+| Component | Purpose |
 |---|---|
-| `src/nasa_pm/ingestion/download.py` | Official dataset acquisition and extraction |
-| `src/nasa_pm/ingestion/s3.py` | S3 upload handling and object verification |
-| `scripts/download_data.py` | Dataset acquisition entry point |
-| `scripts/upload_to_s3.py` | S3 upload entry point |
-| `scripts/ingest_data.sh` | Ingestion workflow orchestration |
-| `infrastructure/aws/s3/create_bucket.py` | S3 bucket provisioning and reuse |
+| `scripts/download_data.py` | Acquire original NASA archives and source files |
+| `src/nasa_pm/ingestion/s3.py` | S3 upload/skip/conflict behavior |
+| `scripts/upload_to_s3.py` | Validate paths and YAML, read project `.env`, stage raw source |
+| `scripts/ingest_data.sh` | Ingestion workflow entry point |
 
 ### 6.2 Ingestion Results
 
-Initial execution:
-
-- 15 objects uploaded.
-- Zero conflicts.
-
-Repeated execution:
-
-- Zero new uploads.
-- 15 objects skipped.
-- Zero conflicts.
-
-**Engineering outcome:** The ingestion process demonstrated idempotent behavior for unchanged input files.
+Initial: **15 uploaded, 0 skipped, 0 conflicts**. Rerun: **0 uploaded, 15 skipped, 0 conflicts**.
 
 ### 6.3 Source Provenance
 
-The project retains:
-
-- Original NASA source archives.
-- Extracted dataset files.
-- Provenance metadata.
-- File checksum information.
-
-The provenance manifest supports reproducibility and future source-integrity auditing.
-
----
+Two original archives, 12 dataset text files, a provenance manifest and checksum metadata. Source authenticity does not imply satisfaction of the course's ≥1 GB size requirement; extracted data is only 44,913,306 bytes.
 
 ## 7. Bronze Processing Architecture
 
 ### 7.1 Responsibilities
 
-The Bronze layer transforms original NASA text records into typed Apache Parquet datasets.
-
-Processing includes:
-
-- Reading source files from Amazon S3.
-- Parsing whitespace-delimited records.
-- Validating expected field counts.
-- Converting numeric values.
-- Enforcing the Bronze schema.
-- Rejecting invalid records.
-- Writing Parquet outputs.
+Read whitespace-delimited S3 text, validate 26 telemetry fields or single-column RUL labels, parse numeric fields, write Snappy Parquet, and fail rather than silently overwrite occupied targets.
 
 ### 7.2 Implementation
 
-**Primary module:** `src/nasa_pm/data/preprocessing.py`
-
-**Application entry point:** `scripts/preprocess.py`
-
-**EMR submission script:** `infrastructure/aws/emr/submit_emr_job.sh`
+`src/nasa_pm/data/preprocessing.py`, `scripts/preprocess.py`, `infrastructure/aws/emr/submit_emr_job.sh`.
 
 ### 7.3 Schema Contracts
 
-Training and test telemetry datasets contain:
-
-- Engine identifier.
-- Operating cycle.
-- Three operating settings.
-- Twenty-one sensor measurements.
-
-Total: 26 columns.
-
-The RUL datasets contain one numeric column.
-
-Refer to `docs/project/data_dictionary.md` for detailed definitions and types.
+Telemetry: `engine_id: int`, `cycle: int`, `setting_1`–`setting_3: double`, `sensor_1`–`sensor_21: double`. RUL: `rul: double`. Full dictionary in `docs/project/data_dictionary.md`.
 
 ### 7.4 Successful Execution
 
-**EMR step:** `s-03800773HSQNGX3PHGON`
-
-**Status:** COMPLETED
-
-**Execution date:** 2026-11-24.
-
-**Observed output:**
-
-- 12 logical datasets.
-- 19 Parquet part files.
-- 12 `_SUCCESS` markers.
-- 31 S3 objects.
-- 10,170,346 bytes.
-
----
+EMR step `s-03800773HSQNGX3PHGON` **COMPLETED** on 2026-11-24; 12 logical datasets, 19 part files, 12 `_SUCCESS` objects, 31 S3 objects, approximately 10,170,346 bytes.
 
 ## 8. Bronze Quality Architecture
 
 ### 8.1 Quality Gate Design
 
-The Bronze quality gate independently reads the original source files and generated Parquet datasets.
-
-It evaluates:
-
-1. Column names and order.
-2. Spark SQL data types.
-3. Raw and Bronze record counts.
-4. Empty datasets.
-5. Null values.
-6. NaN and infinite values.
-7. Positive engine identifiers and cycles.
-8. Nonnegative RUL labels.
-9. Duplicate engine-cycle keys.
-10. Test-engine and RUL-label cardinality.
+Contract checks: ordered schema/Spark data types, count reconciliation, finite measurements, nonempty datasets, positive IDs/cycles, nonnegative RUL, unique engine-cycle keys, test-label cardinality.
 
 ### 8.2 Components
 
-| File | Responsibility |
-|---|---|
-| `src/nasa_pm/data/validation.py` | Dataset-level quality contracts |
-| `src/nasa_pm/pipelines/preprocessing_pipeline.py` | Validation orchestration and report persistence |
-| `src/nasa_pm/utils/logging.py` | Status messages and execution progress |
-| `scripts/validate_bronze.py` | Spark validation entry point |
-| `tests/test_validation.py` | Validation contract tests |
+`src/nasa_pm/data/validation.py`, `src/nasa_pm/pipelines/preprocessing_pipeline.py`, `scripts/validate_bronze.py`, `tests/test_validation.py`.
 
 ### 8.3 Failure Handling
 
-If any required quality check fails:
-
-1. The validation result is recorded.
-2. The quality report is written to S3.
-3. The application raises an exception.
-4. The EMR step reports failure.
-5. The quality gate rejects acceptance for downstream processing.
-
-**Current limitation:** Silver promotion is not yet implemented, so the quality gate's failure prevents successful validation but does not yet control a deployed Silver promotion job.
+Failed checks produce an S3 report and unsuccessful EMR step. A successful quality report is required for documented acceptance; no automated Silver promotion gate is deployed.
 
 ### 8.4 Validation Incident
 
-The initial remote validation failed because the expected schema used `integer`, while Spark returned `int` for integer columns.
-
-**Failed EMR step:** `s-08882973R0D9UR9MIZ1C`
-
-The diagnostic report was successfully preserved.
-
-The contract was corrected without modifying the underlying Bronze datasets.
+Failed step `s-08882973R0D9UR9MIZ1C` resulted from expecting `integer` rather than Spark's `int`; the validator contract was corrected without modifying Bronze data.
 
 ### 8.5 Successful Validation
 
-**EMR step:** `s-06578511TPQM6UKGJ8OQ`
-
-**Status:** COMPLETED
-
-**Execution duration:** 118 seconds.
-
-**Validated datasets:** 12/12.
-
-**Total reconciled records:** 265,963.
-
-**Invalid records:** 0.
-
-**Duplicate engine-cycle keys:** 0.
-
-**Quality report:**
-
-`s3://nasa-pdm-107851813908-us-east-1/reports/quality/bronze/20261124T085110Z-ac92016c/part-00000`
-
-The report is stored as a JSON record inside a Spark text-output directory.
+Step `s-06578511TPQM6UKGJ8OQ` **COMPLETED**; **12/12** logical split datasets passed; **265,963** combined telemetry and label records; no invalid, duplicate or count discrepancies reported. Report: `s3://nasa-pdm-107851813908-us-east-1/reports/quality/bronze/20261124T085110Z-ac92016c/part-00000`.
 
 ### 8.6 Acceptance Boundary
 
-The implemented checks demonstrate dataset-level consistency.
-
-They do not yet establish:
-
-- Full source-to-Bronze record-value equality.
-- Complete engine-cycle continuity.
-- Statistical distribution stability.
-- Model feature quality.
-- Production deployment readiness.
-
-These require separate validation stages.
-
----
+The checks do not establish full raw-vs-Bronze numerical equality, causal information, or production deployment.
 
 ## 9. EMR Job Orchestration
 
 ### 9.1 Submission Script
 
-**File:** `infrastructure/aws/emr/submit_emr_job.sh`
-
-The script:
-
-- Loads configuration from `.env`.
-- Validates the target EMR cluster.
-- Confirms Apache Spark availability.
-- Selects an application using `--job`.
-- Packages reusable Python modules.
-- Uploads timestamped artifacts to S3.
-- Submits an EMR step.
-- Optionally monitors the step using `--wait`.
-- Displays execution status and elapsed time.
+`infrastructure/aws/emr/submit_emr_job.sh` resolves resource configuration, packages code, uploads jobs to S3, submits selected EMR steps, and can wait for terminal completion.
 
 ### 9.2 Supported Jobs
 
-```bash id="gcwmp7"
-# Bronze transformation
+```bash
 ./infrastructure/aws/emr/submit_emr_job.sh --job bronze
-
-# Bronze validation
-./infrastructure/aws/emr/submit_emr_job.sh --job validate-bronze
-
-# Bronze validation with monitoring
-./infrastructure/aws/emr/submit_emr_job.sh \
-    --job validate-bronze \
-    --wait
+./infrastructure/aws/emr/submit_emr_job.sh --job validate-bronze --wait
+./infrastructure/aws/emr/submit_emr_job.sh --job train-ml --wait
 ```
 
-**Important:** The Bronze transformation has already been completed. Do not rerun it against the same output prefix without a deliberate reprocessing policy.
+**Safety:** These are example entry points, not instructions to rerun completed jobs. Bronze target paths are already occupied and compute may incur charges.
 
 ### 9.3 Execution Status
 
-The submission workflow distinguishes between:
-
-- Step submission accepted.
-- Step pending.
-- Step running.
-- Step completed.
-- Step failed or interrupted.
-
-When `--wait` is enabled, successful completion is reported only after EMR returns `COMPLETED`.
+Submitted, pending, running, completed, failed and interrupted are distinct; successful training is supported by three actual `COMPLETED` EMR step IDs, not merely successful submission.
 
 ### 9.4 Logging
 
-The orchestration scripts provide:
-
-- Colored status messages.
-- Progress stages.
-- Error reporting.
-- Elapsed-time information.
-- Execution identifiers.
-- S3 artifact locations.
-
-Color output is disabled for noninteractive terminals and when `NO_COLOR` is configured.
-
----
+Step status, timestamps, failure details, S3 locations and persisted machine-readable reports are used for incident reconstruction. Model monitoring and alerting remain future work.
 
 ## 10. Silver Architecture — Planned
 
-**Status:** Not implemented.
+**Status: Not implemented as persisted Silver datasets.** Intended purpose is validated, ordered engine trajectories with strict continuity, lineage, unique `(dataset, split, engine_id, cycle)` identifiers and explicit acceptance reports.
 
 ### 10.1 Purpose
 
-Transform validated Bronze telemetry into consistent engine trajectories.
+Standardize engine histories and prepare controlled transformations beyond the Bronze source contract.
 
 ### 10.2 Planned Operations
 
-- Preserve dataset and split identifiers.
-- Validate trajectory ordering.
-- Verify engine-cycle continuity.
-- Preserve original numeric measurements.
-- Enforce unique engine-cycle keys.
-- Maintain lineage to Bronze records.
-- Produce validated Silver datasets.
+Per-engine continuity validation, cycle ordering, provenance and consistent trajectory fields; do not replace original numeric measurements silently.
 
 ### 10.3 Acceptance Criteria
 
-- No missing required fields.
-- No duplicate trajectory keys.
-- Valid cycle ordering.
-- Expected record counts.
-- Reproducible output schema.
-- Persisted validation evidence.
+Persisted Silver Parquet, schema validation, count reconciliation, reproducible transforms and quality report.
 
----
+## 11. Gold Feature Architecture — Planned Persistence
 
-## 11. Gold Feature Architecture — Planned
-
-**Status:** Not implemented.
+**Status:** Gold *storage* and promotion not implemented. **Important distinction:** Training RUL and 24-feature assembly were implemented **in-memory in the completed Spark MLlib job**.
 
 ### 11.1 Purpose
 
-Prepare model-ready datasets for RUL regression and temporal neural-network modeling.
+Persist reusable ML-ready tables/features for later experiments and CSC 483 sequences.
 
 ### 11.2 Training RUL Generation
 
-For each training engine:
-
-```text id="k9q62u"
-RUL = maximum observed training cycle - current cycle
-```
-
-The failure endpoint is used to construct supervised labels but must not be exposed as a predictive feature.
+Already implemented in-memory: for training engine `e`, `rul = max_training_cycle(e) - cycle`. Maximum/future cycle is used to construct labels, never passed into model predictors.
 
 ### 11.3 Test RUL Alignment
 
-Official test RUL labels correspond to the final observed cycle of each test engine.
+Official ordered RUL file labels apply at each test engine's last observed cycle; final evaluation uses one endpoint per engine. Do not use test labels in training or validation model selection.
 
-For the initial baseline, one prediction per test engine will be evaluated against the official final-cycle label.
+### 11.4 Feature Representation
 
-Label alignment must be deterministic and independently tested.
-
-### 11.4 Proposed Features
-
-- Operating settings.
-- Sensor measurements.
-- Optional cycle-based features.
-- Lagged sensor values.
-- Rolling statistics.
-- Historical sensor trends.
-
-Feature generation must not use observations from future cycles.
+Initial model assembled three operating settings and 21 sensor readings. Proposed future: lagged measures, rolling statistics, historical trends and temporal windows.
 
 ### 11.5 Leakage Prevention
 
-- Split training and validation datasets by engine.
-- Fit data transformations only on training partitions.
-- Preserve official test datasets for final evaluation.
-- Exclude training failure endpoints from model inputs.
-- Prevent temporal windows from crossing engine boundaries.
+Separate entire engines for train/validation; preserve test-label holdout until final evaluation; do not include future cycles, failure times, or target labels as predictors.
 
----
+## 12. Spark MLlib Architecture — Executed
 
-## 12. Spark MLlib Architecture — Planned
-
-**Status:** Not implemented.
+**Status: Completed for FD001 baseline.** This section supersedes the earlier architecture draft that listed Spark MLlib as planned.
 
 ### 12.1 Objective
 
-Train supervised regression models that estimate Remaining Useful Life using NASA turbofan engine telemetry.
+Estimate RUL in operating cycles from engine telemetry using distributed Spark MLlib regression.
 
 ### 12.2 Initial Experiment
 
-**Dataset:** FD001.
-
-**Target:** RUL.
-
-**Candidate models:**
-
-- Linear Regression.
-- Random Forest Regression.
+Models: Linear Regression and Random Forest Regression; original 24 features; seed 42; 84 train / 16 validation engines; validation endpoints chosen at simulated 50–85% lifetime cutoffs.
 
 ### 12.3 Training Workflow
 
-```text id="c6u29h"
-Validated Bronze / Future Gold
-              |
-              v
-       RUL Target Generation
-              |
-              v
-     Engine-Level Data Split
-              |
-              v
-       Feature Assembly
-              |
-              v
-   Training-Only Preprocessing
-              |
-              v
-       Spark MLlib Training
-              |
-              v
-       Validation Metrics
-              |
-              v
-     Model Selection / Freeze
-              |
-              v
-     Official Held-Out Test
-              |
-              v
-      Evaluation Artifacts
-```
+Training-only RUL → engine-disjoint partition → VectorAssembler → both model fits → validation MAE/RMSE/R² → select lowest RMSE → official test endpoint evaluation → run-versioned S3 artifacts.
 
 ### 12.4 Evaluation
 
-Primary metrics:
+| Model | Validation MAE | Validation RMSE | Validation R² |
+|---|---:|---:|---:|
+| Linear Regression | 27.7184 | **32.0496** | 0.1337 |
+| Random Forest | **26.1670** | 35.4175 | -0.0579 |
 
-- Mean Absolute Error (MAE).
-- Root Mean Squared Error (RMSE).
-- Coefficient of Determination (R²).
-
-Validation and test results must be distinguished.
+**Selected Linear Regression official FD001 test:** 100 engines; MAE **25.3632**, RMSE **31.4475** cycles, R² **0.4273**. These results are EMR-reported and reproducible across three close runs. They do not establish deployment readiness. The fitted model was not retrained with all 100 original training engines.
 
 ### 12.5 Model Artifacts
 
-Future experiments should preserve:
+Versioned `s3://${NASA_S3_BUCKET}/artifacts/models/csc555/FD001/<run-id>/` contains reported fitted-model paths, persisted prediction Parquet and metrics. Run `20261124T220133Z-fb18c358` predictions `(100, 6)` and completed metrics were directly read twice; fitted PipelineModel reload is unverified. `source_revision` is null for the historical runs.
 
-- Model configuration.
-- Feature definitions.
-- Random seeds.
-- Dataset references.
-- Validation split assignments.
-- Fitted model artifacts.
-- Predictions.
-- Evaluation metrics.
-- Execution metadata.
+## 13. Deep Learning Architecture — Planned in This Platform
 
----
-
-## 13. Deep Learning Architecture — Planned
-
-**Status:** Not implemented in the shared pipeline.
-
-CSC 483 will use the same NASA dataset and data contracts.
+**Status:** Sequence-model training, RNN/LSTM/GRU integration and deployment are not evidenced within this platform. Separate CSC 483 work may exist and should be linked only with verified artifacts.
 
 ### 13.1 Model Inputs
 
-Temporal sequences will be constructed from ordered engine telemetry.
+Proposed ordered `(samples, time steps, features)` windows from telemetry, grouped by engine.
 
 ### 13.2 Candidate Architecture
 
-Recurrent neural-network approaches may include:
-
-- Simple RNN.
-- LSTM.
-- GRU.
-
-Final selection should be driven by course requirements and controlled experimental results.
+RNN, LSTM and GRU experiments with appropriate sequence-length and target contracts.
 
 ### 13.3 Training Constraints
 
-- Maintain engine boundaries.
-- Preserve temporal order.
-- Use past and current observations only.
-- Prevent validation leakage.
-- Track experimental parameters.
-- Evaluate predictions using consistent metrics.
-
----
+No cross-engine windows, no future sensor leakage, engine-level validation separation, documented preprocessing and independently evaluated metrics.
 
 ## 14. Security and Configuration
 
 ### 14.1 Configuration Management
 
-The project uses environment variables for deployment-specific configuration.
+**`.env`:** Deployment-specific AWS settings (`AWS_REGION`, `NASA_S3_BUCKET`, optional `AWS_PROFILE`, `EMR_CLUSTER_ID`). The shared S3 loader gives the repository `.env` values precedence over existing shell environment values when provided. Never commit credential material.
 
-Examples:
-
-```text id="zqv4nk"
-AWS_REGION
-NASA_S3_BUCKET
-EMR_CLUSTER_ID
-```
-
-The `.env` file is Git-ignored.
-
-AWS credentials are provided through the configured AWS credential provider or CLI profile rather than stored in source code.
+**Hydra:** `configs/evaluation.yaml` is version-controlled and uses `experiment.selection: explicit`, `experiment.run_id: 20261124T220133Z-fb18c358`, FD001, expected model, 100 endpoints and metric tolerance. Hydra 1.3.8 / OmegaConf 2.3.1 configuration composition passed locally. Existing EMR training runs were **not launched via Hydra**. Hydra selects an existing run; it does not track or discover runs without additional code.
 
 ### 14.2 Access Control
 
-AWS IAM governs permission to:
-
-- Read source data.
-- Write transformed datasets.
-- Upload job artifacts.
-- Submit EMR steps.
-- Retrieve execution logs.
-- Read quality reports.
-
-The specific least-privilege IAM policies have not yet been independently audited as part of this project.
+Boto3 uses AWS credential-provider chain. Live read-only S3 integration authenticated successfully to AWS account `107851813908`. IAM least-privilege review and required instructor access (`pbondare`) are not confirmed.
 
 ### 14.3 Operational Safety
 
-- Avoid printing unnecessary resource identifiers.
-- Do not commit secrets.
-- Preserve existing Bronze outputs.
-- Require explicit job selection.
-- Inspect failures before retrying.
-- Avoid unreviewed destructive operations.
-
----
+Use read-only connection diagnostics for routine verification. Validate targets before upload; protect source objects; do not put access keys in `.env` or Git. Recheck running EMR compute and termination state.
 
 ## 15. Testing and Quality Assurance
 
 ### 15.1 Local Testing
 
-Local development uses:
-
-- pytest.
-- Ruff.
-- Shell syntax validation.
-- Git whitespace checks.
-
-Latest verified local results:
-
-```text id="0z5kl9"
-Ruff: All checks passed
-pytest: 21 passed, 2 skipped
-git diff --check: No errors
-```
-
-The two skipped tests require PySpark.
+Latest recorded suite: **99 passed, 4 skipped**. Ruff lint/format passed for updated S3 scripts and Notebook 06. Four local tests skip PySpark-specific dependencies. This evidence is narrower than full production-system validation.
 
 ### 15.2 Remote Testing
 
-AWS EMR executes:
-
-- Spark transformations.
-- Spark DataFrame validation.
-- Dataset reconciliation.
-- Distributed quality checks.
+Bronze processing, Bronze validation, FD001 input validation, and three model-training EMR steps all completed. Two live runs of `scripts/test_s3_connection.py --run-id 20261124T220133Z-fb18c358` loaded Bronze train `(20631,26)`, official predictions `(100,6)` and matching metrics status `completed`.
 
 ### 15.3 Verification Levels
 
-| Level | Meaning |
+| Level | Definition |
 |---|---|
-| Implemented | Source code exists |
-| Locally verified | Local tests or static checks passed |
-| Remotely executed | Cloud job finished |
-| Validated | Defined acceptance criteria passed |
-| Production-ready | Operational requirements demonstrated |
+| Implemented | Source or artifact exists |
+| Locally verified | Local checks/units passed |
+| Remotely executed | AWS work observed as successful |
+| Validated | Measured acceptance criteria passed |
+| Production-ready | Deployed operational reliability and controls established; **not achieved** |
 
-The current Raw-to-Bronze workflow is implemented and validated for its defined acceptance criteria.
-
-It has not yet demonstrated every requirement of a production deployment.
-
----
+Notebook 01 and 02 executed; Notebook 02 verified 14 nonempty EDA outputs. Notebook 06's revised S3/Hydra loading and local quality gates passed, but a full executed diagnostic notebook and its 9 artifacts have **not** yet been provided as acceptance evidence.
 
 ## 16. Observability and Incident Management
 
 ### 16.1 Implemented Observability
 
-- Colored terminal status messages.
-- Stage-by-stage progress output.
-- EMR step monitoring.
-- Execution timing.
-- EMR failure details.
-- Persisted quality reports.
+EMR step states, Spark execution logs, persisted validation reports, terminal diagnostics, experiment JSON metrics and test predictions.
 
-### 16.2 Recorded Incident
+### 16.2 Recorded Incidents
 
-**Incident:** Bronze schema validation false positives.
-
-**Cause:** Spark integer type-name mismatch.
-
-**Detection:** Failed remote EMR validation step.
-
-**Evidence:** Persisted diagnostic quality report.
-
-**Correction:** Updated schema contract.
-
-**Recovery:** Successful validation rerun.
+Bronze Spark type string mismatch (`integer` versus `int`), fixed; earlier Notebook 06 local Parquet `FileNotFoundError`, addressed through S3 loader migration; source revision missing in historical experiment reports.
 
 ### 16.3 Future Improvements
 
-- Structured application logs.
-- Aggregated job metrics.
-- Automated quality alerts.
-- Retry policies.
-- Resource and cost monitoring.
-- Model performance monitoring.
-- Data drift detection.
-
----
+Structured end-to-end alerts, automated drift checks, serving metrics, retries/recovery procedures, source-hash/run lineage, cost monitoring and MLflow.
 
 ## 17. Reproducibility and MLOps
 
 ### 17.1 Current Capabilities
 
-- Version-controlled source code.
-- Modular Python package.
-- Environment-based configuration.
-- Timestamped application artifacts.
-- Automated local tests.
-- Distributed Spark processing.
-- Dataset-level quality validation.
-- Persisted quality reports.
+Modular package, explicit quality gates, versioned S3 run artifacts, fixed train/validation seed, validation-only model selection, an S3-compatible local analytic interface, and Hydra-pinned evaluation configuration. Notebook 01/02 provide executed descriptive evidence; Notebook 06 still needs final run acceptance.
 
 ### 17.2 Planned Capabilities
 
-- Model experiment tracking.
-- Feature and model versioning.
-- MLflow integration.
-- Reproducible training pipelines.
-- Automated CI/CD.
-- Model registry.
-- Model deployment.
-- Continuous monitoring.
-
-These capabilities should be introduced incrementally and supported by executable tests and recorded evidence.
-
----
+Dynamic completed-run discovery, Git SHA in training reports, automatic experiment registries, MLflow, CI/CD, persisted Gold features, production model serving and ongoing monitoring. **Do not claim these are operational.**
 
 ## 18. Academic Alignment
 
 ### 18.1 CSC 555 — Data Mining
 
-The project uses AWS EMR and Apache Spark for distributed data processing.
-
-Completed components include:
-
-- Dataset acquisition.
-- Cloud storage.
-- Distributed transformations.
-- Data validation.
-- Execution orchestration.
-
-Remaining components include:
-
-- Spark MLlib model training.
-- Distributed model evaluation.
-- Experiment reporting.
-- Final project deliverables.
-
-**Outstanding requirement:** The authentic extracted C-MAPSS dataset is approximately 44.9 MB, below the documented minimum 1 GB source-data requirement.
-
-Any alternative must satisfy the actual academic requirements or receive explicit approval.
+Recorded completed: Spark on EMR, S3 raw staging, distributed Bronze transformation, two quality gates, Spark MLlib model training, and official held-out evaluation. Required report diagram now generated as an artifact; actual report inclusion, instructor IAM access and submission remain unverified. **Dataset ≥1 GB criterion remains unmet** by the 44,913,306-byte authentic extracted source. Assignment deadline: 2026-11-24 11:59 PM Central.
 
 ### 18.2 CSC 483 — Applied Deep Learning
 
-The shared dataset and processing architecture will support deep learning experiments using temporal turbofan sensor sequences.
-
-Neural-network development and course-specific experiments remain separate deliverables.
-
----
+The same C-MAPSS family and engine boundaries can support temporal modeling. A deployed sequence-learning pipeline and its course-specific evaluations are not recorded in the AWS MLlib evidence above.
 
 ## 19. Implementation Roadmap
 
-| Milestone | Deliverable | Status |
-|---|---|---|
-| 1 | Repository and development environment | Complete |
-| 2 | Official NASA ingestion and S3 storage | Complete |
-| 3 | Bronze Spark processing | Complete |
-| 4 | Bronze quality validation | Complete |
-| 5 | Data dictionary and architecture documentation | Documentation prepared; Git checkpoint pending |
-| 6 | Silver and Gold feature engineering | Planned |
-| 7 | Spark MLlib baseline | Planned |
-| 8 | CSC 555 evaluation and report | Pending |
-| 9 | CSC 483 deep learning experiments | Pending |
-| 10 | Extended MLOps lifecycle | Planned |
-
----
+| Milestone | Status |
+|---|---|
+| Repository and development environment | Implemented |
+| NASA acquisition and raw S3 ingestion | Completed |
+| Bronze Spark processing and validation | Completed |
+| FD001 ML input validation | Completed |
+| FD001 Spark MLlib baseline and official evaluation | Completed |
+| Notebook 01/02 EDA | Executed |
+| Shared S3 access and live integration | Verified |
+| Hydra configuration loading | Verified locally |
+| Architecture drawing assets | Generated; commit/report embedding not verified |
+| Notebook 06 end-to-end diagnostics | Pending execution evidence |
+| CSC 555 final academic submission | Not confirmed |
+| Persisted Silver/Gold, neural modeling in platform, MLflow and serving | Planned |
 
 ## 20. Engineering Decisions and Constraints
 
-The following principles govern future development:
-
-1. Preserve the authoritative source data.
-2. Reuse the existing Cookiecutter project structure.
-3. Avoid unnecessary duplicate modules.
-4. Keep local development separate from distributed execution.
-5. Require data-quality validation before downstream acceptance.
-6. Preserve failed execution evidence.
-7. Avoid label leakage and engine-level data contamination.
-8. Record model configuration and evaluation metrics.
-9. Prefer repeatable pipelines over manual notebook-only workflows.
-10. Document completed work separately from planned functionality.
-11. Preserve working code during iterative development.
-12. Validate changes before committing and deploying them.
-
----
+Preserve the authoritative NASA source; separate local code from cloud compute; use explicit data-quality contracts; keep model/validation/test partitions distinct; do not mistake correlational EDA for causal evidence; pin report-producing experiment IDs; keep AWS settings out of versioned experiment configuration; avoid uncontrolled S3 overwrites and EMR charges; store precise provenance as future work; distinguish planned architecture from deployed behavior.
 
 ## 21. Next Engineering Milestone
 
-**Milestone: Spark MLlib RUL Regression Baseline**
+**Milestone: CSC 555 reproducible final-report acceptance.** Complete Notebook 06 using pinned Hydra run and direct S3 loader, reconcile the three official test metrics, verify nine diagnostic outputs, embed the draw.io architecture image in a report of no more than five pages, disclose the source data size limitation, confirm required AWS instructor access and submission, and inspect/terminate idle EMR if appropriate.
 
-### Immediate Actions
-
-1. Review existing feature-engineering and model modules.
-2. Define the initial FD001 training and evaluation workflow.
-3. Implement training RUL generation.
-4. Establish engine-level train/validation separation.
-5. Assemble Spark MLlib features.
-6. Train a baseline regression model on AWS EMR.
-7. Evaluate against the official test labels.
-8. Persist model metrics and artifacts.
-9. Update the engineering work log with verified results.
-
-### Planned Files
-
-```text id="gfa6j9"
-src/nasa_pm/features/engineering.py
-src/nasa_pm/models/baseline.py
-src/nasa_pm/models/train.py
-src/nasa_pm/models/evaluate.py
-configs/features.yaml
-configs/model.yaml
-scripts/train.py
-scripts/evaluate.py
-tests/test_features.py
-tests/test_models.py
-```
-
-**Current engineering conclusion:** The NASA Predictive Maintenance Platform has a validated Raw-to-Bronze processing foundation running on AWS EMR. Its next development stage is reproducible RUL feature engineering and distributed Spark MLlib regression modeling.
+**Current engineering conclusion:** Distributed ingestion, data validation and FD001 Spark MLlib modeling are established. The platform is a reproducible academic ML systems prototype, not a production maintenance application.

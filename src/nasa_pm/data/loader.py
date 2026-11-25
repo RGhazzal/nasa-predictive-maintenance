@@ -1,4 +1,3 @@
-
 """Purpose: Load NASA C-MAPSS Bronze datasets for machine learning.
 Functionality: Read validated Parquet datasets, preserve official RUL
 label ordering, and construct labeled test-engine endpoints.
@@ -24,10 +23,7 @@ def bronze_path(bucket: str, subset: str, split: str) -> str:
     if split not in SPLITS:
         raise ValueError(f"Unsupported split: {split}")
 
-    return (
-        f"s3://{bucket}/bronze/nasa/cmapss/"
-        f"{subset}/{split.lower()}"
-    )
+    return f"s3://{bucket}/bronze/nasa/cmapss/{subset}/{split.lower()}"
 
 
 def parse_rul_labels(text: str) -> list[tuple[int, float]]:
@@ -45,21 +41,15 @@ def parse_rul_labels(text: str) -> list[tuple[int, float]]:
         parts = value.split()
 
         if len(parts) != 1:
-            raise ValueError(
-                f"Invalid RUL field count at line {line_number}"
-            )
+            raise ValueError(f"Invalid RUL field count at line {line_number}")
 
         try:
             rul = float(parts[0])
         except ValueError as exc:
-            raise ValueError(
-                f"Invalid RUL value at line {line_number}"
-            ) from exc
+            raise ValueError(f"Invalid RUL value at line {line_number}") from exc
 
         if not math.isfinite(rul) or rul < 0:
-            raise ValueError(
-                f"RUL must be finite and nonnegative at line {line_number}"
-            )
+            raise ValueError(f"RUL must be finite and nonnegative at line {line_number}")
 
         labels.append((len(labels) + 1, rul))
 
@@ -98,22 +88,12 @@ def load_official_test_labels(spark, bucket: str, subset: str):
     if subset not in SUBSETS:
         raise ValueError(f"Unsupported subset: {subset}")
 
-    source = (
-        f"s3://{bucket}/raw/nasa/cmapss/extracted/"
-        f"RUL_{subset}.txt"
-    )
+    source = f"s3://{bucket}/raw/nasa/cmapss/extracted/RUL_{subset}.txt"
 
-    files = (
-        spark.read.format("binaryFile")
-        .load(source)
-        .select("content")
-        .collect()
-    )
+    files = spark.read.format("binaryFile").load(source).select("content").collect()
 
     if len(files) != 1:
-        raise ValueError(
-            f"Expected one official RUL file; found {len(files)}"
-        )
+        raise ValueError(f"Expected one official RUL file; found {len(files)}")
 
     text = bytes(files[0]["content"]).decode("utf-8")
     labels = parse_rul_labels(text)
@@ -142,9 +122,7 @@ def load_labeled_test_endpoints(spark, bucket: str, subset: str):
     missing = required - set(test.columns)
 
     if missing:
-        raise ValueError(
-            f"Missing test telemetry columns: {sorted(missing)}"
-        )
+        raise ValueError(f"Missing test telemetry columns: {sorted(missing)}")
 
     invalid_engine_cycles = (
         test.filter(
@@ -162,34 +140,24 @@ def load_labeled_test_endpoints(spark, bucket: str, subset: str):
 
     engine_ids = [
         row["engine_id"]
-        for row in (
-            test.select("engine_id")
-            .distinct()
-            .orderBy("engine_id")
-            .collect()
-        )
+        for row in (test.select("engine_id").distinct().orderBy("engine_id").collect())
     ]
 
     # Official RUL labels follow sequential engine-ID ordering.
     expected_ids = list(range(1, len(engine_ids) + 1))
 
     if engine_ids != expected_ids:
-        raise ValueError(
-            "Test engine IDs are not contiguous from 1"
-        )
+        raise ValueError("Test engine IDs are not contiguous from 1")
 
     label_count = labels.count()
 
     if label_count != len(engine_ids):
         raise ValueError(
-            f"RUL label count {label_count} does not match "
-            f"test engine count {len(engine_ids)}"
+            f"RUL label count {label_count} does not match test engine count {len(engine_ids)}"
         )
 
     # Identify the last observed cycle for each engine.
-    endpoints = test.groupBy("engine_id").agg(
-        F.max("cycle").alias("cycle")
-    )
+    endpoints = test.groupBy("engine_id").agg(F.max("cycle").alias("cycle"))
 
     # Recover the complete sensor observations at each endpoint.
     last_observations = test.join(
@@ -199,9 +167,7 @@ def load_labeled_test_endpoints(spark, bucket: str, subset: str):
     )
 
     if last_observations.count() != len(engine_ids):
-        raise ValueError(
-            "Expected exactly one final observation per test engine"
-        )
+        raise ValueError("Expected exactly one final observation per test engine")
 
     labeled = last_observations.join(
         labels,
@@ -210,8 +176,6 @@ def load_labeled_test_endpoints(spark, bucket: str, subset: str):
     )
 
     if labeled.count() != label_count:
-        raise ValueError(
-            "Test labels could not be aligned uniquely"
-        )
+        raise ValueError("Test labels could not be aligned uniquely")
 
     return labeled

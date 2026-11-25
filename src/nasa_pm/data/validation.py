@@ -23,9 +23,15 @@ def schema_issues(fields: list[tuple[str, str]], split: str) -> list[str]:
     return [f"Schema mismatch: expected {required}; received {fields}"]
 
 
-def validate_dataset(spark, bucket: str, subset: str, split: str,
-                     *, raw_prefix: str = "raw/nasa/cmapss/extracted",
-                     bronze_prefix: str = "bronze/nasa/cmapss") -> dict:
+def validate_dataset(
+    spark,
+    bucket: str,
+    subset: str,
+    split: str,
+    *,
+    raw_prefix: str = "raw/nasa/cmapss/extracted",
+    bronze_prefix: str = "bronze/nasa/cmapss",
+) -> dict:
     """Purpose: Audit one dataset. Functionality: Reconcile raw records and test Parquet integrity."""
     from pyspark.sql import functions as F
 
@@ -40,7 +46,9 @@ def validate_dataset(spark, bucket: str, subset: str, split: str,
     raw_count = spark.read.text(source).filter(F.length(F.trim(F.col("value"))) > 0).count()
     frame = spark.read.parquet(target)
     bronze_count = frame.count()
-    errors = schema_issues([(f.name, f.dataType.simpleString()) for f in frame.schema.fields], split)
+    errors = schema_issues(
+        [(f.name, f.dataType.simpleString()) for f in frame.schema.fields], split
+    )
     if raw_count != bronze_count:
         errors.append(f"Row count mismatch: raw={raw_count}, bronze={bronze_count}")
     if bronze_count == 0:
@@ -64,7 +72,9 @@ def validate_dataset(spark, bucket: str, subset: str, split: str,
         if invalid_count:
             errors.append(f"Invalid/null/non-finite records: {invalid_count}")
         if split != "RUL":
-            dup_count = frame.groupBy("engine_id", "cycle").count().filter(F.col("count") > 1).count()
+            dup_count = (
+                frame.groupBy("engine_id", "cycle").count().filter(F.col("count") > 1).count()
+            )
             if dup_count:
                 errors.append(f"Duplicate engine-cycle keys: {dup_count}")
     else:
@@ -95,8 +105,10 @@ def validate_all(spark, bucket: str, **kwargs) -> dict:
         for split in SPLITS:
             result = validate_dataset(spark, bucket, subset, split, **kwargs)
             results.append(result)
-            status("SUCCESS" if result["passed"] else "ERROR",
-                   f"{subset}/{split.lower()} raw={result['raw_rows']} bronze={result['bronze_rows']}")
+            status(
+                "SUCCESS" if result["passed"] else "ERROR",
+                f"{subset}/{split.lower()} raw={result['raw_rows']} bronze={result['bronze_rows']}",
+            )
             progress.advance(f"{subset}/{split.lower()} checked")
 
     # NASA's test RUL file provides one final-life offset per test engine.
@@ -107,7 +119,9 @@ def validate_all(spark, bucket: str, **kwargs) -> dict:
             path = test["destination"]
             engine_count = spark.read.parquet(path).select("engine_id").distinct().count()
             if engine_count != rul["bronze_rows"]:
-                rul["errors"].append(f"RUL rows {rul['bronze_rows']} != test engines {engine_count}")
+                rul["errors"].append(
+                    f"RUL rows {rul['bronze_rows']} != test engines {engine_count}"
+                )
                 rul["passed"] = False
 
     # Purpose: Summarize the Bronze quality-gate results.
@@ -117,12 +131,13 @@ def validate_all(spark, bucket: str, **kwargs) -> dict:
     failed_count = len(results) - passed_count
 
     return {
-    "passed": failed_count == 0,
-    "datasets_checked": len(results),
-    "datasets_passed": passed_count,
-    "datasets_failed": failed_count,
-    "datasets": results,
-}
+        "passed": failed_count == 0,
+        "datasets_checked": len(results),
+        "datasets_passed": passed_count,
+        "datasets_failed": failed_count,
+        "datasets": results,
+    }
+
 
 def test_valid_spark_telemetry_schema():
     """Purpose: Prevent false schema failures.

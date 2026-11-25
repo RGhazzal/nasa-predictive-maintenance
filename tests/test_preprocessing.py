@@ -19,7 +19,11 @@ from nasa_pm.data.preprocessing import (
 def test_telemetry_schema() -> None:
     """Purpose: Verify sensor layout. Functionality: Check all 26 expected column names."""
     assert TELEMETRY_COLUMNS == (
-        "engine_id", "cycle", "setting_1", "setting_2", "setting_3",
+        "engine_id",
+        "cycle",
+        "setting_1",
+        "setting_2",
+        "setting_3",
         *(f"sensor_{i}" for i in range(1, 22)),
     )
 
@@ -36,11 +40,14 @@ def test_dataset_coverage() -> None:
     assert len(SUBSETS) * len(SPLITS) == 12
 
 
-@pytest.mark.parametrize("bucket,input_prefix,output_prefix", [
-    ("", "raw/nasa/cmapss/extracted", "bronze/nasa/cmapss"),
-    ("example", "", "bronze/nasa/cmapss"),
-    ("example", "raw/nasa/cmapss/extracted", ""),
-])
+@pytest.mark.parametrize(
+    "bucket,input_prefix,output_prefix",
+    [
+        ("", "raw/nasa/cmapss/extracted", "bronze/nasa/cmapss"),
+        ("example", "", "bronze/nasa/cmapss"),
+        ("example", "raw/nasa/cmapss/extracted", ""),
+    ],
+)
 def test_required_s3_configuration(bucket: str, input_prefix: str, output_prefix: str) -> None:
     """Purpose: Reject invalid settings. Functionality: Check required S3 arguments."""
     with pytest.raises(ValueError, match="must not be empty"):

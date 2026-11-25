@@ -1,4 +1,3 @@
-
 """
 Purpose: Provision the NASA Predictive Maintenance S3 bucket.
 Functionality: Creates a missing bucket, verifies access,
@@ -28,9 +27,7 @@ def ensure_bucket(bucket: str, region: str) -> bool:
         status = error.response["ResponseMetadata"]["HTTPStatusCode"]
 
         if status != 404 and code not in ("404", "NoSuchBucket"):
-            raise RuntimeError(
-                f"Cannot verify bucket {bucket}: {code}"
-            ) from error
+            raise RuntimeError(f"Cannot verify bucket {bucket}: {code}") from error
 
         print(f"Creating S3 bucket: {bucket}")
 
@@ -39,9 +36,7 @@ def ensure_bucket(bucket: str, region: str) -> bool:
         else:
             s3.create_bucket(
                 Bucket=bucket,
-                CreateBucketConfiguration={
-                    "LocationConstraint": region
-                },
+                CreateBucketConfiguration={"LocationConstraint": region},
             )
 
         s3.get_waiter("bucket_exists").wait(Bucket=bucket)

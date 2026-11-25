@@ -41,9 +41,7 @@ def upload_directory(
 
     for path in files:
         relative = path.relative_to(local_dir).as_posix()
-        key = "/".join(
-            part for part in (prefix.strip("/"), relative) if part
-        )
+        key = "/".join(part for part in (prefix.strip("/"), relative) if part)
 
         local_checksum = checksum(path)
         local_size = path.stat().st_size
@@ -55,9 +53,7 @@ def upload_directory(
             )
         except ClientError as error:
             code = error.response["Error"]["Code"]
-            status = error.response.get(
-                "ResponseMetadata", {}
-            ).get("HTTPStatusCode")
+            status = error.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
 
             if code in ("404", "NoSuchKey", "NotFound") or status == 404:
                 remote = None
@@ -68,10 +64,7 @@ def upload_directory(
             remote_size = remote["ContentLength"]
             remote_checksum = remote.get("Metadata", {}).get("sha256")
 
-            if (
-                remote_size == local_size
-                and remote_checksum == local_checksum
-            ):
+            if remote_size == local_size and remote_checksum == local_checksum:
                 print(f"SKIPPED: s3://{bucket}/{key}")
                 results["skipped"] += 1
                 continue
@@ -103,12 +96,9 @@ def upload_directory(
 
         if (
             verified["ContentLength"] != local_size
-            or verified.get("Metadata", {}).get("sha256")
-            != local_checksum
+            or verified.get("Metadata", {}).get("sha256") != local_checksum
         ):
-            raise RuntimeError(
-                f"Upload verification failed: s3://{bucket}/{key}"
-            )
+            raise RuntimeError(f"Upload verification failed: s3://{bucket}/{key}")
 
         results["uploaded"] += 1
         print(f"VERIFIED: s3://{bucket}/{key}")

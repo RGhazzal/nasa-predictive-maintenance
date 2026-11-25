@@ -1,9 +1,11 @@
-
 #!/usr/bin/env bash
 
-# Purpose: Submit NASA PySpark applications to an existing AWS EMR cluster.
-# Functionality: Validate AWS configuration, package Python modules, upload
-# versioned artifacts to S3, submit EMR steps, and optionally monitor execution.
+# Script Summary: Submit NASA C-MAPSS distributed Spark jobs to AWS EMR.
+# Purpose: Provide reproducible cloud execution for data engineering,
+# validation, and machine learning workloads.
+# Functionality: Validate AWS configuration, package Python modules,
+# upload versioned artifacts to S3, submit EMR steps, and optionally
+# monitor execution.
 
 set -Eeuo pipefail
 
@@ -76,6 +78,7 @@ Jobs:
   bronze              Execute Raw-to-Bronze transformation
   validate-bronze     Validate existing Bronze datasets
   validate-ml-inputs  Validate FD001 ML features, RUL labels, and splits
+  train-ml            Train and evaluate FD001 Spark MLlib baselines
 
 Options:
   --job JOB          Required Spark application
@@ -154,6 +157,10 @@ case "$JOB_KIND" in
     validate-ml-inputs)
         JOB_SCRIPT="validate_ml_inputs.py"
         STEP_NAME="NASA-CMAPSS-ML-Input-Validation"
+        ;;
+    train-ml)
+        JOB_SCRIPT="train.py"
+        STEP_NAME="NASA-CMAPSS-Spark-MLlib-Training"
         ;;
     *)
         usage

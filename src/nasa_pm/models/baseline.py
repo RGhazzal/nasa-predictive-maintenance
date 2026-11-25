@@ -1,4 +1,3 @@
-
 """Purpose: Define baseline Spark MLlib regression models.
 
 Functionality:
@@ -27,9 +26,7 @@ def validate_linear_regression_config(
         raise ValueError("reg_param must be nonnegative")
 
     if not 0 <= elastic_net_param <= 1:
-        raise ValueError(
-            "elastic_net_param must be between 0 and 1"
-        )
+        raise ValueError("elastic_net_param must be between 0 and 1")
 
     if max_iter <= 0:
         raise ValueError("max_iter must be positive")
@@ -48,14 +45,10 @@ def validate_random_forest_config(
         raise ValueError("num_trees must be positive")
 
     if not 0 <= max_depth <= 30:
-        raise ValueError(
-            "max_depth must be between 0 and 30"
-        )
+        raise ValueError("max_depth must be between 0 and 30")
 
     if min_instances_per_node <= 0:
-        raise ValueError(
-            "min_instances_per_node must be positive"
-        )
+        raise ValueError("min_instances_per_node must be positive")
 
 
 def create_linear_regression(

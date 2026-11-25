@@ -1,4 +1,3 @@
-
 """Purpose: Validate NASA FD001 machine learning inputs on AWS EMR.
 
 Functionality:
@@ -53,6 +52,7 @@ DEFAULT_REPORT_PREFIX = "reports/quality/ml-inputs"
 # 2. Report helpers
 # ---------------------------------------------------------
 
+
 def summarize_checks(results: list[dict]) -> dict:
     """Purpose: Summarize ML input validation results.
 
@@ -60,13 +60,9 @@ def summarize_checks(results: list[dict]) -> dict:
         Count passing and failing checks and produce a consistent
         machine-readable result structure.
     """
-    passed_count = sum(
-        item["passed"] for item in results
-    )
+    passed_count = sum(item["passed"] for item in results)
 
-    failed_count = sum(
-        not item["passed"] for item in results
-    )
+    failed_count = sum(not item["passed"] for item in results)
 
     return {
         "subset": SUBSET,
@@ -109,6 +105,7 @@ def record_check(
 # 3. Validate feature values
 # ---------------------------------------------------------
 
+
 def validate_feature_values(
     frame,
     *,
@@ -128,21 +125,13 @@ def validate_feature_values(
     for column in FEATURE_COLUMNS:
         value = F.col(column)
 
-        condition = (
-            value.isNull()
-            | F.isnan(value)
-            | (F.abs(value) == float("inf"))
-        )
+        condition = value.isNull() | F.isnan(value) | (F.abs(value) == float("inf"))
 
         invalid_condition = (
-            condition
-            if invalid_condition is None
-            else invalid_condition | condition
+            condition if invalid_condition is None else invalid_condition | condition
         )
 
-    invalid_count = frame.filter(
-        invalid_condition
-    ).count()
+    invalid_count = frame.filter(invalid_condition).count()
 
     record_check(
         results,
@@ -158,6 +147,7 @@ def validate_feature_values(
 # ---------------------------------------------------------
 # 4. Validate FD001 machine learning inputs
 # ---------------------------------------------------------
+
 
 def validate_inputs(spark, bucket: str) -> dict:
     """Purpose: Verify FD001 readiness for Spark MLlib.
@@ -222,17 +212,9 @@ def validate_inputs(spark, bucket: str) -> dict:
     train_rows = train.count()
     test_rows = test.count()
 
-    train_engines = (
-        train.select("engine_id")
-        .distinct()
-        .count()
-    )
+    train_engines = train.select("engine_id").distinct().count()
 
-    test_engines = (
-        test.select("engine_id")
-        .distinct()
-        .count()
-    )
+    test_engines = test.select("engine_id").distinct().count()
 
     # -----------------------------------------------------
     # 4.3. Verify row counts
@@ -241,10 +223,7 @@ def validate_inputs(spark, bucket: str) -> dict:
     record_check(
         results,
         "bronze_row_counts",
-        (
-            train_rows == EXPECTED_TRAIN_ROWS
-            and test_rows == EXPECTED_TEST_ROWS
-        ),
+        (train_rows == EXPECTED_TRAIN_ROWS and test_rows == EXPECTED_TEST_ROWS),
         {
             "expected_train_rows": EXPECTED_TRAIN_ROWS,
             "actual_train_rows": train_rows,
@@ -260,10 +239,7 @@ def validate_inputs(spark, bucket: str) -> dict:
     record_check(
         results,
         "engine_counts",
-        (
-            train_engines == EXPECTED_TRAIN_ENGINES
-            and test_engines == EXPECTED_TEST_ENGINES
-        ),
+        (train_engines == EXPECTED_TRAIN_ENGINES and test_engines == EXPECTED_TEST_ENGINES),
         {
             "expected_train_engines": EXPECTED_TRAIN_ENGINES,
             "actual_train_engines": train_engines,
@@ -278,18 +254,11 @@ def validate_inputs(spark, bucket: str) -> dict:
 
     required_features = set(FEATURE_COLUMNS)
 
-    train_missing = sorted(
-        required_features - set(train.columns)
-    )
+    train_missing = sorted(required_features - set(train.columns))
 
-    test_missing = sorted(
-        required_features - set(test.columns)
-    )
+    test_missing = sorted(required_features - set(test.columns))
 
-    feature_schema_passed = (
-        not train_missing
-        and not test_missing
-    )
+    feature_schema_passed = not train_missing and not test_missing
 
     record_check(
         results,
@@ -349,17 +318,12 @@ def validate_inputs(spark, bucket: str) -> dict:
         | (F.abs(F.col("rul")) == float("inf"))
     ).count()
 
-    failure_endpoints = labeled_train.filter(
-        F.col("rul") == 0
-    ).count()
+    failure_endpoints = labeled_train.filter(F.col("rul") == 0).count()
 
     record_check(
         results,
         "training_rul",
-        (
-            invalid_rul == 0
-            and failure_endpoints == train_engines
-        ),
+        (invalid_rul == 0 and failure_endpoints == train_engines),
         {
             "invalid_rul_rows": invalid_rul,
             "zero_rul_endpoints": failure_endpoints,
@@ -382,15 +346,9 @@ def validate_inputs(spark, bucket: str) -> dict:
         seed=RANDOM_SEED,
     )
 
-    training_ids = (
-        training.select("engine_id")
-        .distinct()
-    )
+    training_ids = training.select("engine_id").distinct()
 
-    validation_ids = (
-        validation.select("engine_id")
-        .distinct()
-    )
+    validation_ids = validation.select("engine_id").distinct()
 
     training_count = training_ids.count()
     validation_count = validation_ids.count()
@@ -405,10 +363,7 @@ def validate_inputs(spark, bucket: str) -> dict:
         training_count > 0
         and validation_count > 0
         and overlap == 0
-        and (
-            training_count + validation_count
-            == train_engines
-        )
+        and (training_count + validation_count == train_engines)
     )
 
     record_check(
@@ -442,11 +397,7 @@ def validate_inputs(spark, bucket: str) -> dict:
 
     endpoint_count = endpoints.count()
 
-    unique_endpoints = (
-        endpoints.select("engine_id")
-        .distinct()
-        .count()
-    )
+    unique_endpoints = endpoints.select("engine_id").distinct().count()
 
     invalid_test_rul = endpoints.filter(
         F.col("rul").isNull()
@@ -484,6 +435,7 @@ def validate_inputs(spark, bucket: str) -> dict:
 # 5. Execute validation and persist evidence
 # ---------------------------------------------------------
 
+
 def main() -> None:
     """Purpose: Execute the EMR machine learning input-quality gate.
 
@@ -492,9 +444,7 @@ def main() -> None:
         timestamped JSON report to S3, and fail the EMR step
         when any required check fails.
     """
-    parser = argparse.ArgumentParser(
-        description="Validate NASA FD001 ML inputs"
-    )
+    parser = argparse.ArgumentParser(description="Validate NASA FD001 ML inputs")
 
     parser.add_argument(
         "--bucket",
@@ -510,28 +460,15 @@ def main() -> None:
 
     from pyspark.sql import SparkSession
 
-    spark = (
-        SparkSession.builder
-        .appName("nasa-cmapss-ml-input-validation")
-        .getOrCreate()
-    )
+    spark = SparkSession.builder.appName("nasa-cmapss-ml-input-validation").getOrCreate()
 
     # -----------------------------------------------------
     # 5.1. Generate unique execution identifier
     # -----------------------------------------------------
 
-    run_id = (
-        datetime.now(timezone.utc).strftime(
-            "%Y%m%dT%H%M%SZ"
-        )
-        + "-"
-        + uuid4().hex[:8]
-    )
+    run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid4().hex[:8]
 
-    report_path = (
-        f"s3://{args.bucket}/"
-        f"{args.report_prefix.strip('/')}/{run_id}"
-    )
+    report_path = f"s3://{args.bucket}/{args.report_prefix.strip('/')}/{run_id}"
 
     report = {
         "run_id": run_id,
@@ -604,9 +541,7 @@ def main() -> None:
                 flush=True,
             )
 
-            raise RuntimeError(
-                "FD001 ML input validation failed"
-            )
+            raise RuntimeError("FD001 ML input validation failed")
 
         print(
             "[SUCCESS] FD001 ML inputs validated",

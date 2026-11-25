@@ -53,7 +53,10 @@ def download_archive(url: str, destination: Path, expected_sha256: str | None = 
         temp_path = Path(tmp.name)
     try:
         request = urllib.request.Request(url, headers={"User-Agent": "NASA-PDM/0.1"})
-        with urllib.request.urlopen(request, timeout=120) as response, temp_path.open("wb") as output:
+        with (
+            urllib.request.urlopen(request, timeout=120) as response,
+            temp_path.open("wb") as output,
+        ):
             shutil.copyfileobj(response, output)
         validate_zip(temp_path)
         if expected_sha256 and checksum(temp_path) != expected_sha256.lower():
@@ -76,8 +79,13 @@ def _members(archive: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
     for info in archive.infolist():
         name = PurePosixPath(info.filename)
         mode = info.external_attr >> 16
-        if (name.is_absolute() or ".." in name.parts or "\\" in info.filename
-                or ":" in info.filename or stat.S_ISLNK(mode)):
+        if (
+            name.is_absolute()
+            or ".." in name.parts
+            or "\\" in info.filename
+            or ":" in info.filename
+            or stat.S_ISLNK(mode)
+        ):
             raise ValueError(f"Unsafe archive member: {info.filename}")
         if not info.is_dir():
             members.append(info)

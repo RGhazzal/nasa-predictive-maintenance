@@ -1,4 +1,3 @@
-
 """Purpose: Evaluate NASA C-MAPSS remaining useful life predictions.
 
 Functionality:
@@ -25,16 +24,12 @@ def validate_metrics(metrics: dict[str, float]) -> None:
     missing = set(METRIC_NAMES) - set(metrics)
 
     if missing:
-        raise ValueError(
-            f"Missing regression metrics: {sorted(missing)}"
-        )
+        raise ValueError(f"Missing regression metrics: {sorted(missing)}")
 
     for name in METRIC_NAMES:
         value = metrics[name]
 
-        if isinstance(value, bool) or not isinstance(
-            value, (int, float)
-        ):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise TypeError(f"{name} must be numeric")
 
         if not math.isfinite(value):
@@ -66,9 +61,7 @@ def evaluate_regression(
             metricName=metric_name,
         )
 
-        metrics[metric_name] = float(
-            evaluator.evaluate(predictions)
-        )
+        metrics[metric_name] = float(evaluator.evaluate(predictions))
 
     validate_metrics(metrics)
 

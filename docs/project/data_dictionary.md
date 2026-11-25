@@ -1,517 +1,336 @@
-
 # NASA Predictive Maintenance Platform — Data Dictionary
 
-**Purpose:** Define the source datasets, schemas, data types, integrity constraints, target variables, and feature-engineering contracts for the NASA Predictive Maintenance Platform.
+**Purpose:** Define authoritative source data, Raw/Bronze schemas, quality contracts, derived RUL target, baseline feature set, prediction artifacts, and proposed Silver/Gold/sequence representations.
 
-**Functionality:** Provide a consistent reference for Raw ingestion, Bronze validation, Silver transformations, Gold feature engineering, Spark MLlib training, and deep learning experiments.
+**Functionality:** Provide a single schema and data-lineage reference across ingestion, AWS EMR processing, Spark MLlib training, S3 analytics, and CSC 483 follow-on work.
 
-**Last updated:** 2026-11-24
-
-**Dataset:** NASA PCoE C-MAPSS Turbofan Engine Degradation Simulation
-
-**Subsets:** FD001, FD002, FD003, FD004
-
-**Execution environment:** AWS EMR, Apache Spark 4.1.1
-
-**Status:** Raw and Bronze implemented and validated; Silver, Gold, and modeling contracts proposed.
+**Last updated:** 2026-11-24  
+**Source:** NASA PCoE C-MAPSS Turbofan Engine Degradation Simulation  
+**Subsets:** FD001, FD002, FD003, FD004  
+**Distributed environment:** AWS EMR `emr-spark-8.1.0`, Spark 4.1.1  
+**Current status:** Raw/Bronze and FD001 in-memory ML feature/target engineering, training and official test evaluation **executed**; persisted Silver/Gold **not implemented**.
 
 ---
 
 ## 1. Dataset Overview
 
-NASA's Commercial Modular Aero-Propulsion System Simulation (C-MAPSS) dataset contains simulated aircraft turbofan engine degradation trajectories.
-
-Each engine is represented by sequential observations across operating cycles.
-
-The predictive maintenance objective is to estimate an engine's **Remaining Useful Life (RUL)** using its observed operating conditions and sensor measurements.
+C-MAPSS is simulated aircraft turbofan engine telemetry. Each engine has a sequence of measurements indexed by operating cycle. The learning target is **remaining useful life (RUL), measured in operating cycles**.
 
 ### 1.1 Dataset Organization
 
-| Subset | Training records | Test records | Test RUL labels |
-|---|---:|---:|---:|
-| FD001 | 20,631 | 13,096 | 100 |
-| FD002 | 53,759 | 33,991 | 259 |
-| FD003 | 24,720 | 16,596 | 100 |
-| FD004 | 61,249 | 41,214 | 248 |
-| **Total** | **160,359** | **104,897** | **707** |
+| Subset | Train telemetry rows | Test telemetry rows | Official test RUL labels | Bronze gate |
+|---|---:|---:|---:|---|
+| FD001 | 20,631 | 13,096 | 100 | PASS |
+| FD002 | 53,759 | 33,991 | 259 | PASS |
+| FD003 | 24,720 | 16,596 | 100 | PASS |
+| FD004 | 61,249 | 41,214 | 248 | PASS |
+| **Total** | **160,359** | **104,897** | **707** | **12/12 PASS** |
 
-**Total records including test RUL labels:** 265,963.
-
-These counts were independently verified through Raw-to-Bronze reconciliation on AWS EMR.
+**Total reconciled source/Bronze records:** 265,963, including standalone RUL labels. These counts were checked by the executed EMR Bronze quality gate.
 
 ### 1.2 Dataset Splits
 
-| Split | Source file | Description |
-|---|---|---|
-| Train | `train_FD00x.txt` | Complete simulated engine run-to-failure trajectories |
-| Test | `test_FD00x.txt` | Engine trajectories truncated before failure |
-| RUL | `RUL_FD00x.txt` | Remaining-life labels at the final observed test cycles |
+| Split | Source pattern | Meaning | Label treatment |
+|---|---|---|---|
+| Train | `train_FD00x.txt` | Complete simulated run-to-failure engine trajectories | Training RUL derived from final cycle |
+| Test | `test_FD00x.txt` | Truncated engine trajectories | No failure endpoint contained in telemetry |
+| Official RUL | `RUL_FD00x.txt` | Remaining life at final observed test cycle | One ordered label per test engine; held out until evaluation |
 
-Training and test engine identifiers are local to their respective files. An identical engine ID appearing in different subsets or splits does not establish that the records belong to the same simulated engine.
-
----
+**Key scope:** `engine_id` is a split-local identifier. Repeated IDs across different subsets or across train/test do **not** imply the same physical engine. Use `(subset, split, engine_id)` as logical engine identity when combining datasets.
 
 ## 2. Raw Data Layer
 
-**S3 prefix:** `s3://${NASA_S3_BUCKET}/raw/nasa/cmapss/`
-
-**Extracted source prefix:** `raw/nasa/cmapss/extracted/`
-
-**Format:** Original NASA whitespace-delimited text.
-
-**Source files:** 12.
-
-**Total extracted source size:** 44,913,306 bytes.
+**S3 prefix:** `s3://${NASA_S3_BUCKET}/raw/nasa/cmapss/`  
+**Source extraction prefix:** `raw/nasa/cmapss/extracted/`  
+**Format:** Official whitespace-delimited text in archived NASA packages  
+**Files:** 12 original data text files across four subsets  
+**Total extracted source size:** **44,913,306 bytes** (not ≥1 GB).
 
 ### 2.1 Raw Data Principles
 
-- Preserve the original source records.
-- Retain source archives and checksum metadata.
-- Do not modify original training, test, or RUL files.
-- Detect conflicting object uploads.
-- Maintain consistent subset and split naming.
-- Preserve original data for reproducibility and reconciliation.
-
-**Status:** Implemented and verified for observed ingestion executions.
-
----
+Original records remain unchanged, accompanied by two archives and a provenance manifest with source/checksum metadata. The initial raw S3 staging uploaded 15 objects with zero conflicts; the repeated upload skipped 15 matching objects. A stable source should not be expanded by invented rows to satisfy an academic size requirement. Source existence/row equality does not independently prove byte-for-byte transformation fidelity.
 
 ## 3. Bronze Data Layer
 
-**S3 prefix:** `s3://${NASA_S3_BUCKET}/bronze/nasa/cmapss/`
-
-**Storage format:** Apache Parquet with Snappy compression.
-
-**Processing framework:** PySpark on AWS EMR.
-
-**Schema:** 26 telemetry columns for train/test and one RUL column for label files.
+**S3 prefix:** `s3://${NASA_S3_BUCKET}/bronze/nasa/cmapss/<subset>/<split>/`  
+**Format:** Snappy-compressed Parquet  
+**Engine:** PySpark on AWS EMR  
+**Status:** 12 logical split datasets processed and validated; 19 Parquet parts, 12 `_SUCCESS` markers.
 
 ### 3.1 Bronze Telemetry Schema
 
+All train/test split Parquet datasets have the following **26 ordered fields**:
+
+| Column | Spark type | Meaning | Role |
+|---|---|---|---|
+| `engine_id` | `int` | One-based engine ID within a split | Group/join key, not model input |
+| `cycle` | `int` | Positive operating-cycle index | Temporal ordering, not baseline model input |
+| `setting_1` | `double` | Operating setting 1 | Candidate predictor |
+| `setting_2` | `double` | Operating setting 2 | Candidate predictor |
+| `setting_3` | `double` | Operating setting 3 | Candidate predictor; constant in FD001 train |
+| `sensor_1` | `double` | Sensor measurement 1 | Candidate predictor; constant in FD001 train |
+| `sensor_2` | `double` | Sensor measurement 2 | Candidate predictor |
+| `sensor_3` | `double` | Sensor measurement 3 | Candidate predictor |
+| `sensor_4` | `double` | Sensor measurement 4 | Candidate predictor |
+| `sensor_5` | `double` | Sensor measurement 5 | Candidate predictor; constant in FD001 train |
+| `sensor_6` | `double` | Sensor measurement 6 | Candidate predictor; only two unique FD001 train values |
+| `sensor_7` | `double` | Sensor measurement 7 | Candidate predictor |
+| `sensor_8` | `double` | Sensor measurement 8 | Candidate predictor |
+| `sensor_9` | `double` | Sensor measurement 9 | Candidate predictor |
+| `sensor_10` | `double` | Sensor measurement 10 | Candidate predictor; constant in FD001 train |
+| `sensor_11` | `double` | Sensor measurement 11 | Candidate predictor |
+| `sensor_12` | `double` | Sensor measurement 12 | Candidate predictor |
+| `sensor_13` | `double` | Sensor measurement 13 | Candidate predictor |
+| `sensor_14` | `double` | Sensor measurement 14 | Candidate predictor |
+| `sensor_15` | `double` | Sensor measurement 15 | Candidate predictor |
+| `sensor_16` | `double` | Sensor measurement 16 | Candidate predictor; constant in FD001 train |
+| `sensor_17` | `double` | Sensor measurement 17 | Candidate predictor |
+| `sensor_18` | `double` | Sensor measurement 18 | Candidate predictor; constant in FD001 train |
+| `sensor_19` | `double` | Sensor measurement 19 | Candidate predictor; constant in FD001 train |
+| `sensor_20` | `double` | Sensor measurement 20 | Candidate predictor |
+| `sensor_21` | `double` | Sensor measurement 21 | Candidate predictor |
+
+**Units/semantics:** The source-backed generic sensor names are preserved. Specific sensor physical meanings and engineering units have not been verified and must not be invented. The labels are in operating cycles, not elapsed wall-clock time.
+
+### 3.2 Official RUL Label Schema
+
 | Column | Spark type | Meaning |
 |---|---|---|
-| `engine_id` | `int` | Engine identifier within a dataset split |
-| `cycle` | `int` | Sequential operating cycle |
-| `setting_1` | `double` | Operating setting 1 |
-| `setting_2` | `double` | Operating setting 2 |
-| `setting_3` | `double` | Operating setting 3 |
-| `sensor_1` | `double` | Sensor measurement 1 |
-| `sensor_2` | `double` | Sensor measurement 2 |
-| `sensor_3` | `double` | Sensor measurement 3 |
-| `sensor_4` | `double` | Sensor measurement 4 |
-| `sensor_5` | `double` | Sensor measurement 5 |
-| `sensor_6` | `double` | Sensor measurement 6 |
-| `sensor_7` | `double` | Sensor measurement 7 |
-| `sensor_8` | `double` | Sensor measurement 8 |
-| `sensor_9` | `double` | Sensor measurement 9 |
-| `sensor_10` | `double` | Sensor measurement 10 |
-| `sensor_11` | `double` | Sensor measurement 11 |
-| `sensor_12` | `double` | Sensor measurement 12 |
-| `sensor_13` | `double` | Sensor measurement 13 |
-| `sensor_14` | `double` | Sensor measurement 14 |
-| `sensor_15` | `double` | Sensor measurement 15 |
-| `sensor_16` | `double` | Sensor measurement 16 |
-| `sensor_17` | `double` | Sensor measurement 17 |
-| `sensor_18` | `double` | Sensor measurement 18 |
-| `sensor_19` | `double` | Sensor measurement 19 |
-| `sensor_20` | `double` | Sensor measurement 20 |
-| `sensor_21` | `double` | Sensor measurement 21 |
+| `rul` | `double` | Nonnegative remaining operating cycles at the *last observed test cycle* |
 
-The dataset contains three operating settings and 21 sensor signals.
-
-Sensor-specific physical descriptions and units must be confirmed against authoritative NASA documentation before they are assigned to individual columns.
-
-No physical units are assumed by this dictionary.
-
-### 3.2 RUL Label Schema
-
-| Column | Spark type | Description |
-|---|---|---|
-| `rul` | `double` | Remaining useful life in operating cycles at the final observed test cycle |
-
-The original RUL files do not provide explicit engine identifier columns.
-
-Each label corresponds to a test engine according to the ordering established by the original dataset.
-
-The alignment must be explicitly preserved when constructing machine learning targets.
+Standalone official RUL source files have **no explicit engine ID column**. The association to test engines comes from original source ordering, aligned to one-based test engine IDs. Never rely on unordered Spark/Parquet row order to join these labels.
 
 ### 3.3 Bronze Validation Constraints
 
-| Validation | Contract |
+| Contract | Required behavior |
 |---|---|
-| Schema | Exact ordered column names and Spark types |
-| Engine identifier | Non-null integer greater than zero |
-| Operating cycle | Non-null integer greater than zero |
-| Operating settings | Non-null finite numeric values |
-| Sensor measurements | Non-null finite numeric values |
-| RUL labels | Non-null, finite, and nonnegative |
-| Engine-cycle keys | No duplicate `(engine_id, cycle)` pairs |
-| Dataset completeness | Raw and Bronze row counts must match |
-| Empty datasets | Not permitted |
-| Test label cardinality | RUL label count equals distinct test-engine count |
+| Column schema | Exact ordered names and correct Spark types |
+| IDs/cycles | Positive, non-null integer `engine_id` and `cycle` |
+| Predictor measurements | Non-null finite numerical settings/sensors |
+| Official labels | Non-null finite nonnegative `rul` |
+| Uniqueness | No duplicate `(engine_id, cycle)` within telemetry split |
+| Row reconciliation | Same record count in corresponding source and Bronze dataset |
+| Data completeness | No empty dataset |
+| RUL cardinality | Label rows equal number of distinct test engines |
+
+The source/Bronze tests do **not** guarantee complete numeric equality or every engine cycle being continuous.
 
 ### 3.4 Validation Evidence
 
-**Successful EMR step:** `s-06578511TPQM6UKGJ8OQ`
+Successful EMR Bronze validation step: `s-06578511TPQM6UKGJ8OQ`; **12/12 datasets PASS**, 265,963 records; zero reported invalid rows, duplicate engine-cycle keys or count mismatches. Report:
 
-**Execution result:** COMPLETED
+```text
+s3://nasa-pdm-107851813908-us-east-1/reports/quality/bronze/20261124T085110Z-ac92016c/part-00000
+```
 
-**Quality gate:** PASS
-
-**Datasets validated:** 12/12
-
-**Invalid records:** 0
-
-**Duplicate engine-cycle keys:** 0
-
-**Raw/Bronze row-count discrepancies:** 0
-
-**Quality report:**
-
-`s3://nasa-pdm-107851813908-us-east-1/reports/quality/bronze/20261124T085110Z-ac92016c/part-00000`
-
-**Limitation:** These checks establish schema correctness, integrity constraints, and matching record counts, not full record-by-record source-to-Bronze value equality.
-
----
+Initial failure `s-08882973R0D9UR9MIZ1C` came from a validator expectation of `integer` rather than Spark canonical `int`, not proven data corruption. The code was corrected and the gate rerun.
 
 ## 4. Silver Data Layer — Proposed Contract
 
-**Status:** Not implemented.
-
-**Purpose:** Prepare consistent engine trajectories for downstream feature engineering.
+**Status:** No persistent Silver datasets established. The MLlib job works from validated Bronze and derives its training features in memory; this does not count as Silver promotion.
 
 ### 4.1 Proposed Silver Schema
 
-| Column | Spark type | Description |
+| Field | Type | Purpose |
 |---|---|---|
-| `dataset_id` | `string` | FD001, FD002, FD003, or FD004 |
-| `data_split` | `string` | Train or test |
-| `engine_id` | `int` | Original engine identifier |
-| `cycle` | `int` | Engine operating cycle |
-| `setting_1`–`setting_3` | `double` | Original operating settings |
-| `sensor_1`–`sensor_21` | `double` | Original sensor measurements |
+| `dataset_id` | `string` | `FD001`–`FD004` |
+| `data_split` | `string` | `train` / `test` |
+| `engine_id` | `int` | Engine identifier local to subset/split |
+| `cycle` | `int` | Operating cycle |
+| `setting_1`–`setting_3` | `double` | Retained operating settings |
+| `sensor_1`–`sensor_21` | `double` | Retained sensor readings |
 
 ### 4.2 Silver Processing Requirements
 
-- Preserve dataset and split identity.
-- Enforce uniqueness of `(dataset_id, data_split, engine_id, cycle)`.
-- Order observations by cycle when performing temporal transformations.
-- Verify engine trajectory continuity.
-- Preserve numerical precision where practical.
-- Distinguish original measurements from derived features.
-- Reject datasets that fail required quality contracts.
-
-**Important:** Engine-cycle continuity checks remain a future Silver acceptance requirement.
-
----
+Validate full engine-cycle ordering/continuity, enforce uniqueness of `(dataset_id,data_split,engine_id,cycle)`, retain source precision, preserve lineage to Bronze source objects, and save structured acceptance evidence. None of these persisted-Silver contracts has yet been accepted on EMR.
 
 ## 5. Remaining Useful Life Target Engineering
 
-**Target variable:** `rul`
-
-**Unit:** Remaining operating cycles.
-
-**Task type:** Supervised regression.
+**Target:** `rul`  
+**Units:** Remaining simulated operating cycles  
+**Task:** Supervised regression  
+**FD001 training target status:** Implemented in Spark MLlib baseline; target computed in training only.
 
 ### 5.1 Training RUL
 
-Training engine trajectories progress to simulated failure.
-
-For engine `e` at cycle `t`:
+For a complete training engine `e` at cycle `t`:
 
 \[
-RUL_{e,t} = T_e - t
+\mathrm{RUL}_{e,t} = T_e - t
 \]
 
-Where:
-
-- `T_e` is the maximum observed cycle for training engine `e`.
-- `t` is the current cycle.
-- `RUL_e,t` is the remaining number of cycles before failure.
-
-Example:
-
-| Engine | Cycle | Maximum cycle | Derived RUL |
-|---|---:|---:|---:|
-| 1 | 1 | 192 | 191 |
-| 1 | 100 | 192 | 92 |
-| 1 | 191 | 192 | 1 |
-| 1 | 192 | 192 | 0 |
-
-**Critical restriction:** The failure endpoint can be used to construct supervised training labels, but must not be included as a model feature.
+Here `T_e` is the maximum observed cycle for engine `e` in its complete training trajectory. For example, if `T_e = 192`, cycle 1 has RUL 191; cycle 192 has RUL 0. **Neither `T_e` nor the training target is fed into the predictor vector.**
 
 ### 5.2 Test RUL
 
-The official test RUL files supply each engine's remaining life at its last observed cycle.
-
-Let:
-
-- `T_obs` = final observed test cycle.
-- `RUL_official` = official remaining-life label.
-
-For earlier observed test cycles:
+Official test labels give the remaining operating cycles at the final observed test cycle `T_obs`. To derive the label at an earlier test cycle `t` *for research only*:
 
 \[
-RUL_{e,t} = RUL^{official}_e + (T^{obs}_e - t)
+\mathrm{RUL}_{e,t} = \mathrm{RUL}_{e}^{\mathrm{official}} + (T_{e}^{\mathrm{obs}} - t)
 \]
 
-**Initial baseline decision:** Predict RUL at the last observed cycle of each test engine.
-
-This produces one prediction per held-out test engine, aligned directly with the official labels.
-
-The official test RUL labels must not be used for training, feature transformation fitting, or hyperparameter selection.
+**Implemented baseline:** Predict at **one last observed endpoint per test engine**, with the ordered source labels used only for held-out evaluation. Do not infer true test failure lifetime from the last observed test cycle alone.
 
 ### 5.3 Optional Capped RUL
 
-A capped RUL target may be evaluated in a separate experiment:
-
-\[
-RUL_{capped} = \min(RUL, RUL_{max})
-\]
-
-The cap must be configurable and documented.
-
-**Initial decision:** Use uncapped RUL for the first baseline.
-
----
+A capped target `min(RUL, RUL_cap)` is proposed as a separate controlled experiment. The executed FD001 baseline uses **uncapped RUL**. The RUL cap is not part of historical run selection.
 
 ## 6. Gold Data Layer — Proposed Feature Contract
 
-**Status:** Not implemented.
-
-**Purpose:** Create reproducible features and targets for Spark MLlib and deep learning.
+**Status:** No persisted Gold layer. In-memory RUL labels, feature assembly and endpoint selection **were executed** during Spark MLlib training. This distinction supersedes the old data dictionary's blanket "modeling planned" status.
 
 ### 6.1 Proposed Gold Fields
 
-| Field | Type | Role |
+| Field | Type | Purpose |
 |---|---|---|
-| `dataset_id` | `string` | Dataset lineage |
-| `data_split` | `string` | Partition metadata |
-| `engine_id` | `int` | Grouping identifier |
-| `cycle` | `int` | Temporal context |
-| `setting_1`–`setting_3` | `double` | Candidate model inputs |
-| `sensor_1`–`sensor_21` | `double` | Candidate model inputs |
-| `rul` | `double` | Regression target |
-| `features` | Spark ML vector | Assembled machine learning input |
+| `dataset_id` / `data_split` | `string` | Lineage and partition identity |
+| `engine_id` / `cycle` | `int` | Grouping and chronology |
+| `setting_1`–`setting_3` | `double` | Baseline features |
+| `sensor_1`–`sensor_21` | `double` | Baseline features |
+| `rul` | `double` | Training regression target |
+| `features` | Spark vector | MLlib-assembled predictor vector |
 
-For the initial baseline, use the original operating settings and sensor measurements.
+### 6.2 Feature Categories and EDA Evidence
 
-### 6.2 Feature Categories
+**Implemented baseline:** 24 candidate predictors (`setting_1`–`setting_3` and `sensor_1`–`sensor_21`) assembled using Spark MLlib's `VectorAssembler`. The baseline does **not** include `cycle` as a predictor or use lag/rolling/sequence features.
 
-**Operating conditions**
+**FD001 training EDA:** Seven constant variables: `setting_3`, `sensor_1`, `sensor_5`, `sensor_10`, `sensor_16`, `sensor_18`, `sensor_19`; 17 vary. These are observations for FD001, not universal conditions across all subsets. `sensor_6` has only two unique training values. Candidate feature pruning is future controlled work, **not** retrospectively incorporated in the three completed training runs.
 
-- Operating setting 1
-- Operating setting 2
-- Operating setting 3
+**Observed correlations (post-hoc descriptive only):**
 
-**Sensor observations**
+| Relationship | Statistic |
+|---|---:|
+| `sensor_9` vs `sensor_14` | Pearson `r = 0.963157` |
+| `sensor_11` vs training-derived RUL | Pearson `r = -0.696228` |
+| `sensor_11` vs normalized within-engine lifecycle position | Median Spearman `rho = 0.819030` |
+| `sensor_12` vs normalized within-engine lifecycle position | Median Spearman `rho = -0.807523` |
+| `sensor_11` unlabeled train/test mean shift | Standardized difference `-0.467877` |
 
-- Sensor 1 through sensor 21
-
-**Potential temporal features**
-
-- Previous-cycle sensor measurements
-- Rolling averages
-- Rolling standard deviations
-- Sensor differences
-- Historical sensor trends
-
-Temporal features must only use observations available at or before the prediction cycle.
+Correlations do not prove causal degradation or out-of-sample feature importance. Train/test mean differences also reflect unequal truncation and cannot be diagnosed as independent domain drift from these numbers alone. Normalized complete lifecycle fraction uses future failure information and is **visualization-only**, never an inference-time feature.
 
 ### 6.3 Metadata Excluded from Model Inputs
 
-By default, exclude:
-
-- Dataset ID
-- Data split
-- Engine ID
-- Official RUL labels
-- Maximum future engine cycle
-
-Cycle may be evaluated as a candidate feature if its inference-time availability and generalization behavior are documented.
-
----
+`engine_id`, `cycle`, training `rul`, `max_cycle` and official test labels are excluded from the **executed baseline predictor vector**. Later experiments may legitimately consider cycle-derived or history-based features only when available at inference time and validated without leakage.
 
 ## 7. Data Leakage Prevention
 
 ### 7.1 Engine-Level Separation
 
-All observations from the same training engine must remain in the same training or validation partition.
-
-Do not randomly split individual engine-cycle records when constructing validation datasets.
-
-This avoids leakage caused by correlated observations from the same engine trajectory appearing in both partitions.
+Validation splits by whole training engines, not individual rows. Actual deterministic assignment: **84 training engines / 16 validation engines** using seed 42 and requested validation fraction 0.20. No overlap was observed by the EMR input checks.
 
 ### 7.2 Feature Availability
 
-Features must be available at inference time.
+Do not predict with future sensor readings, final failure cycle, official RUL labels, or observations after the prediction point. C-MAPSS test histories are truncated; their final observed cycle is not the true failure cycle.
 
-The following information must not be used as predictive features:
+### 7.3 Preprocessing and Selection
 
-- Future sensor observations.
-- Future operating settings.
-- Maximum engine lifetime from complete training trajectories.
-- Official test RUL labels.
-- Information from later prediction cycles.
+Fitted transforms should be learned on training partitions only; validation is used for candidate selection. The executed baseline selected the model by **validation RMSE** using one simulated endpoint per validation engine at 50%–85% observed complete lifetime.
 
-### 7.3 Preprocessing
+### 7.4 Official Test Isolation
 
-Any fitted transformation must be trained using the training partition only.
+Official test RUL is used only after model selection for the fixed final evaluation of **100 FD001 engines**. Notebook 02 inspects unlabeled test telemetry descriptively and must not repurpose those comparisons for tuning while claiming a fully untouched test protocol. Notebook 06's labels are post-hoc diagnostics only.
 
-Examples include:
+## 8. Spark MLlib Baseline — Executed Contract
 
-- Standard scaling.
-- Imputation.
-- Feature selection.
-- Learned dimensionality reduction.
-
-Validation and test data must use the same fitted transformations.
-
-### 7.4 Test Isolation
-
-The official NASA test data and RUL labels must remain held out during model development.
-
-Hyperparameter tuning should use engine-level validation partitions derived from the original training trajectories.
-
----
-
-## 8. Spark MLlib Baseline — Proposed Contract
-
-**Status:** Planned.
-
-**Initial dataset:** FD001.
-
-**Problem type:** Supervised regression.
-
-**Prediction target:** Remaining Useful Life.
+**Status:** Implemented and executed three times on AWS EMR.  
+**Dataset:** FD001  
+**Problem:** Regression  
+**Inputs:** 24 settings/sensors  
+**Target:** Uncapped RUL in operating cycles.
 
 ### 8.1 Candidate Models
 
-| Model | Spark MLlib estimator | Purpose |
-|---|---|---|
-| Linear Regression | `LinearRegression` | Establish a linear benchmark |
-| Random Forest Regression | `RandomForestRegressor` | Evaluate nonlinear sensor relationships |
+| Model | MLlib estimator | Validation MAE | RMSE | R² |
+|---|---|---:|---:|---:|
+| **Linear Regression** | `LinearRegression` | 27.7184 | **32.0496** | 0.1337 |
+| Random Forest Regression | `RandomForestRegressor` | **26.1670** | 35.4175 | -0.0579 |
+
+Linear Regression was selected based on **minimum validation RMSE**. Random Forest's lower MAE does not change the recorded selection criterion.
 
 ### 8.2 Inputs and Outputs
 
-**Inputs:** Operating settings and sensor measurements.
-
-**Target:** Derived training RUL.
-
-**Output:** Predicted RUL in operating cycles.
+Training uses telemetry rows with derived RUL; each test engine yields one endpoint prediction. The fitted selected model was trained on 84 original training engines and **not refitted on all 100** before official test evaluation.
 
 ### 8.3 Evaluation Metrics
 
-| Metric | Interpretation |
-|---|---|
-| MAE | Average absolute prediction error |
-| RMSE | Root mean squared prediction error |
-| R² | Regression goodness-of-fit relative to the mean-target benchmark |
+| Metric | Official FD001 test result | Meaning |
+|---|---:|---|
+| MAE | **25.3632 cycles** | Average absolute error |
+| RMSE | **31.4475 cycles** | Root mean squared error |
+| R² | **0.4273** | Relative fit against mean-target baseline |
 
-Metrics must identify whether they were computed on training, validation, or held-out test engines.
+These are the **EMR-recorded official test metrics**. The revised Notebook 06 should independently recalculate them from S3 predictions; its complete successful run is not yet evidenced by an executed PDF.
 
-### 8.4 Required Artifacts
+### 8.4 Required Artifacts and Prediction Contract
 
-- Feature configuration.
-- Engine-level training/validation split policy.
-- Model hyperparameters.
-- Trained model artifacts.
-- Evaluation metrics.
-- Prediction outputs.
-- Execution metadata.
-- Dataset and configuration references.
+```text
+s3://${NASA_S3_BUCKET}/artifacts/models/csc555/FD001/20261124T220133Z-fb18c358/
+├── models/linear_regression/
+├── models/random_forest/
+├── predictions/test/
+└── reports/metrics/part-*.txt
+```
 
----
+**Live read verification:** Prediction Parquet loaded as `(100, 6)` and matching JSON metrics report had `status: completed`. The raw six-column prediction schema's exact column names have **not** been independently captured in the shared connection-test output; Notebook 06 explicitly detects accepted engine/label/prediction aliases and normalizes the downstream diagnostic frame to `engine_id`, `actual_rul`, `predicted_rul`. Do not assert unobserved raw column names.
+
+**Metric report keys actually used by existing notebook logic:** `status`, `subset`, `selected_model`, `run_path`, `official_test_endpoints`, `official_test_metrics`, `selection_metric`; save run IDs and provenance with diagnostic outputs. Three historical EMR reports recorded `source_revision: null`.
+
+**Run identity:** Unique IDs are generated by the training workflow; for reporting, Hydra's `configs/evaluation.yaml` explicitly pins a **previously completed** run. Dynamic `latest_completed` discovery and MLflow tracking are **not implemented**.
 
 ## 9. Deep Learning Integration — CSC 483
 
-**Status:** Planned.
-
-The shared Gold data layer should support temporal neural-network training.
+**Status:** Proposed within this combined platform; CSC 483 experiments should be linked based on their own verified course artifacts.
 
 ### 9.1 Temporal Input Shape
 
-\[
-X \in \mathbb{R}^{N \times L \times F}
-\]
-
-Where:
-
-- `N` = number of sequence samples.
-- `L` = sequence length in cycles.
-- `F` = number of selected features.
+Future window tensors are expected to have shape `N × L × F`, where `N` is the number of samples, `L` is the number of past/current time steps per sequence, and `F` is the selected feature dimension.
 
 ### 9.2 Deep Learning Requirements
 
-- Preserve engine trajectory order.
-- Avoid sequences crossing engine boundaries.
-- Prevent future observations from appearing in earlier prediction windows.
-- Maintain engine-level validation separation.
-- Document sequence length.
-- Document target alignment.
-- Evaluate on held-out engines.
-
-Implementation details and experiments will be maintained in CSC 483 documentation.
-
----
+Keep windows within an engine, use ordered past/current observations, avoid future leakage, split validation by engine, document sequence length and label alignment, and report independent evaluation. Sequence-model deployment is not established here.
 
 ## 10. Data Lineage and Reproducibility
 
-Every derived dataset should be traceable to:
+Each artifact should be traceable through source archive/manifest → subset/split → S3 raw path → Spark processing step → Bronze dataset and quality report → feature/label policy → validation split and seed → selected training run ID → versioned S3 metrics/predictions → local diagnostic outputs.
 
-1. Authoritative NASA source data.
-2. Dataset subset and split.
-3. Input S3 location.
-4. Transformation implementation.
-5. Feature configuration.
-6. Execution environment.
-7. Output location.
-8. Validation report.
+**Actual current provenance gap:** `source_revision` is null in historical training reports. Future runs should record a Git SHA, resolved Hydra configuration, source checksum, selected feature schema and model parameters.
 
-Future Gold datasets should additionally record:
-
-- RUL label-generation policy.
-- Feature schema.
-- Feature selection.
-- Temporal window configuration.
-- Data partition strategy.
-
----
+**Hydra evidence:** `configs/evaluation.yaml` with dataset FD001, explicit run `20261124T220133Z-fb18c358`, expected Linear Regression, 100 endpoints, tolerance `0.0001` was loaded successfully via Hydra 1.3.8/OmegaConf 2.3.1. The existing Spark jobs were not executed using Hydra.
 
 ## 11. Outstanding Engineering Work
 
-| Priority | Task | Acceptance criteria |
+| Priority | Work | Current evidence / acceptance |
 |---|---|---|
-| High | Implement Silver telemetry processing | Validated trajectories and cycle continuity |
-| High | Implement Gold RUL targets | Correct training labels from `max_cycle - cycle` |
-| High | Align official test labels | Exact correspondence with engine identifiers |
-| High | Establish engine-level validation | No engine appears in multiple development partitions |
-| High | Implement Spark MLlib baseline | Successful EMR model training |
-| High | Persist model artifacts and metrics | Reproducible training outputs |
-| Medium | Verify full Bronze source fidelity | Record-level value comparison |
-| Medium | Add temporal feature engineering | Leakage-resistant transformations |
-| Critical — CSC 555 | Resolve 1 GB source-data requirement | Authentic qualifying dataset or approved alternative |
-
----
+| High | Complete Notebook 06 end-to-end | Recalculate official test metrics; inspect residuals; verify 9 saved artifacts |
+| High | Include architecture diagram in final report | Diagram generated; report embedding unconfirmed |
+| **Critical — CSC 555** | Meet or obtain exception to source ≥1 GB requirement | Authentic source 44,913,306 bytes; unresolved |
+| High | Submit final report/code | ≤5 pages, required architecture image, instructor IAM and final upload unverified |
+| High | Confirm idle EMR termination | Last recorded RUNNING, auto-termination null |
+| Medium | Verify trained PipelineModel reload | Paths reported; model load not tested |
+| Medium | Record exact raw prediction schema and Git SHA | Full prediction columns not shown by shared transcript; historical source SHA null |
+| Future | Persist Silver and Gold | Not implemented |
+| Future | Add temporal features, MLflow, CI/CD, serving and monitoring | Not implemented |
 
 ## 12. Acceptance Status
 
-| Layer or capability | Status |
+| Layer or capability | State |
 |---|---|
-| NASA source acquisition | Complete |
-| Raw S3 ingestion | Complete |
-| Bronze transformation | Complete |
-| Bronze schema validation | Passed |
-| Raw-to-Bronze row reconciliation | Passed |
-| RUL/test-engine cardinality validation | Passed |
-| Machine-readable quality reporting | Complete |
-| Silver transformation | Not implemented |
-| Gold feature engineering | Not implemented |
-| Spark MLlib baseline | Not implemented |
-| Deep learning integration | Not completed |
+| Official NASA acquisition and provenance | Completed |
+| Raw S3 staging and idempotent rerun | Executed |
+| Bronze conversion (12 logical datasets) | Executed |
+| Bronze schema and count validation | 12/12 PASS |
+| FD001 ML input validation | 9/9 PASS twice |
+| FD001 Spark MLlib Linear Regression + Random Forest | Three completed EMR runs |
+| Validation-only model selection | Completed (Linear Regression) |
+| Official test endpoint evaluation | Completed on EMR (100 engines) |
+| Notebook 01 Data Understanding | Executed |
+| Notebook 02 Exploratory Analysis | Executed, 14 nonempty outputs checked |
+| S3 shared loader live integration | Passed twice; Bronze `(20631,26)` and prediction `(100,6)` |
+| Hydra evaluation configuration | Locally validated |
+| Notebook 06 S3/Hydra diagnostics | Code linted; full end-to-end acceptance **pending** |
+| Persisted Silver and Gold layers | Not implemented |
+| Deep learning in shared AWS pipeline | Not established |
+| Production model serving / monitoring / MLflow | Not implemented |
+| CSC 555 ≥1 GB data and final submission | Not verified / unresolved |
 
-**Engineering conclusion:** NASA C-MAPSS data has been acquired, ingested into S3, transformed to Bronze Parquet, and validated using Apache Spark 4.1.1 on AWS EMR.
-
-The next engineering stage is leakage-resistant feature preparation, RUL target construction, and distributed Spark MLlib modeling.
-
-**Documentation principle:** Distinguish implemented and verified behavior from proposed designs. Do not treat future features or models as completed functionality.
+**Engineering conclusion:** C-MAPSS data ingestion, Bronze validation, FD001 MLlib training and held-out evaluation are supported by live AWS evidence. The source data dictionary must continue to distinguish persisted data layers, in-memory training features, exploratory correlations, and official held-out metrics. The system is an academic prototype, not an operational engine-health service.

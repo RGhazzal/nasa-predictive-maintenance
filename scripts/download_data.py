@@ -23,14 +23,13 @@ def main() -> None:
     archive_dir = ROOT / config["local"]["archive_dir"]
     extracted_dir = ROOT / config["local"]["extracted_dir"]
     archive = download_archive(
-        dataset["source_url"], archive_dir / dataset["archive_name"],
+        dataset["source_url"],
+        archive_dir / dataset["archive_name"],
         dataset.get("sha256"),
     )
     files = extract_archive(archive, extracted_dir, dataset["subsets"])
     manifest_path = archive_dir / "manifest.json"
-    write_manifest(
-        manifest_path, archive, files, dataset["source_url"], dataset["repository_url"]
-    )
+    write_manifest(manifest_path, archive, files, dataset["source_url"], dataset["repository_url"])
     print(f"Validated {len(files)} NASA data files; manifest: {manifest_path}")
 
 

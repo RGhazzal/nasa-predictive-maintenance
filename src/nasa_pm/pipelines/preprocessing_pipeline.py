@@ -12,9 +12,14 @@ from nasa_pm.data.validation import validate_all
 from nasa_pm.utils.logging import status
 
 
-def run_bronze_validation(spark, bucket: str, *, report_prefix: str = "reports/quality/bronze",
-                          raw_prefix: str = "raw/nasa/cmapss/extracted",
-                          bronze_prefix: str = "bronze/nasa/cmapss") -> dict:
+def run_bronze_validation(
+    spark,
+    bucket: str,
+    *,
+    report_prefix: str = "reports/quality/bronze",
+    raw_prefix: str = "raw/nasa/cmapss/extracted",
+    bronze_prefix: str = "bronze/nasa/cmapss",
+) -> dict:
     """Purpose: Enforce the Bronze quality gate. Functionality: Save findings before failing."""
     if not bucket or not report_prefix.strip("/"):
         raise ValueError("Bucket and report prefix must not be empty")

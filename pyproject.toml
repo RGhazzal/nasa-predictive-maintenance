@@ -46,3 +46,6 @@ pythonpath = ["src"]
 [tool.ruff]
 line-length = 100
 target-version = "py310"
+
+
+extend-exclude = ["notebooks/backups"]

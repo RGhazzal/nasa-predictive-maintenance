@@ -1,4 +1,3 @@
-
 """Purpose: Test NASA Spark MLlib baseline model contracts.
 
 Functionality:
