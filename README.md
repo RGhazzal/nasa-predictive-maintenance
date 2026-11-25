@@ -72,6 +72,8 @@ The initial machine learning baseline uses FD001.
 ## 4. System Architecture
 
 The platform follows a layered data processing architecture.
+<img width="1439" height="972" alt="Screenshot 2026-11-24 at 6 30 55 PM" src="https://github.com/user-attachments/assets/d258c91e-f359-4bfc-a0a4-237bbb595e14" />
+
 
 ```text
                     NASA C-MAPSS
